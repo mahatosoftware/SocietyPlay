@@ -225,6 +225,13 @@ service cloud.firestore {
         get(/databases/$(database)/documents/societies/$(communityId)/purchases/$(purchaseId)).data.createdBy == request.auth.uid;
     }
 
+    function isPurchasePayee(communityId, purchaseId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/societies/$(communityId)/purchases/$(purchaseId)) &&
+        'payeeUid' in get(/databases/$(database)/documents/societies/$(communityId)/purchases/$(purchaseId)).data &&
+        get(/databases/$(database)/documents/societies/$(communityId)/purchases/$(purchaseId)).data.payeeUid == request.auth.uid;
+    }
+
     function societyAllowsMemberGroups(communityId) {
       return exists(/databases/$(database)/documents/societies/$(communityId)) &&
         'settings' in get(/databases/$(database)/documents/societies/$(communityId)).data &&
@@ -561,7 +568,8 @@ service cloud.firestore {
         data.expectedAmount is number && data.expectedAmount >= 0 && data.expectedAmount <= 10000000 &&
         data.paidAmount is number && data.paidAmount >= 0 && data.paidAmount <= 10000000 &&
         data.paymentStatus in [
-          'pending', 'partial', 'partiallyPaid', 'paid', 'waived', 'refunded', 'cancelled'
+          'pending', 'pendingConfirmation', 'partial', 'partiallyPaid',
+          'paid', 'waived', 'refunded', 'cancelled'
         ] &&
         isValidOptionalString('paymentMethod', 0, 50) &&
         isValidOptionalString('transactionReference', 0, 150) &&
@@ -859,12 +867,14 @@ service cloud.firestore {
           request.resource.data.collectedAmount == 0 &&
           isValidPurchase(request.resource.data);
         allow update: if isValidPurchase(request.resource.data) &&
-          areImmutableFieldsUnchanged([
-            'createdBy', 'createdAt', 'targetAmount', 'contributionMode', 'groupId'
-          ]) && (
+          areImmutableFieldsUnchanged(['createdBy', 'createdAt']) && (
             isCommunityStaff(communityId) ||
             (isActiveMember(communityId) &&
              resource.data.createdBy == request.auth.uid) ||
+            (isActiveMember(communityId) &&
+             'payeeUid' in resource.data &&
+             resource.data.payeeUid == request.auth.uid &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['collectedAmount', 'participants'])) ||
             (isActiveMember(communityId) &&
              !(resource.data.status in ['closed', 'cancelled']) &&
              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participants']))
@@ -914,13 +924,23 @@ service cloud.firestore {
           allow create: if isValidContribution(request.resource.data, userId) && (
             isCommunityStaff(communityId) ||
             (isActiveMember(communityId) &&
-             isPurchaseCreator(communityId, purchaseId))
+             isPurchaseCreator(communityId, purchaseId)) ||
+            (isActiveMember(communityId) &&
+             isPurchasePayee(communityId, purchaseId)) ||
+            (isOwner(userId) &&
+             isActiveMember(communityId) &&
+             request.resource.data.paymentStatus == 'pendingConfirmation')
           );
           allow update: if isValidContribution(request.resource.data, userId) &&
             areImmutableFieldsUnchanged(['userId']) && (
               isCommunityStaff(communityId) ||
               (isActiveMember(communityId) &&
-               isPurchaseCreator(communityId, purchaseId))
+               isPurchaseCreator(communityId, purchaseId)) ||
+              (isActiveMember(communityId) &&
+               isPurchasePayee(communityId, purchaseId)) ||
+              (isOwner(userId) &&
+               isActiveMember(communityId) &&
+               request.resource.data.paymentStatus == 'pendingConfirmation')
             );
           allow delete: if false;
         }

@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:societyplay/core/constants/role_permissions.dart';
 import 'package:societyplay/core/errors/app_exception.dart';
@@ -98,9 +99,32 @@ class PurchaseDetailsScreen extends ConsumerWidget {
       }
     }
 
+    final currentPurchase = purchaseAsync.valueOrNull;
+    final canEditCampaign = currentPurchase != null &&
+        RolePermissions.canConfirmContribution(
+          role,
+          isPurchaseCreator: currentPurchase.createdBy == uid,
+        ) &&
+        currentPurchase.status != 'completed' &&
+        currentPurchase.status != 'closed' &&
+        currentPurchase.status != 'cancelled';
+
     return Scaffold(
       appBar: AppBar(
-        title: Text(purchaseAsync.valueOrNull?.title ?? 'Campaign Details'),
+        title: Text(currentPurchase?.title ?? 'Campaign Details'),
+        actions: [
+          if (canEditCampaign)
+            IconButton(
+              tooltip: 'Edit Campaign',
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: () => _editCampaignSheet(
+                context,
+                ref,
+                communityId,
+                currentPurchase,
+              ),
+            ),
+        ],
       ),
       body: AsyncValueWidget<GroupPurchase?>(
         value: purchaseAsync,
@@ -118,6 +142,8 @@ class PurchaseDetailsScreen extends ConsumerWidget {
             role,
             isPurchaseCreator: p.createdBy == uid,
           );
+          final isPayee = uid != null && p.payeeUid == uid;
+          final canConfirmPayments = isOrganizer || isPayee;
           final activeParts = participants.where((x) => x.isActive).toList();
           final myPart = activeParts
               .cast<PoolParticipant?>()
@@ -583,7 +609,7 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: 8),
-              if (isOrganizer && !isTerminal) ...[
+              if (canConfirmPayments && !isTerminal) ...[
                 Row(
                   children: [
                     Expanded(
@@ -594,17 +620,19 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                         label: const Text('Record Payment'),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => repo.closePurchase(
-                          communityId: communityId,
-                          purchaseId: p.purchaseId,
-                          status: 'completed',
+                    if (isOrganizer) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => repo.closePurchase(
+                            communityId: communityId,
+                            purchaseId: p.purchaseId,
+                            status: 'completed',
+                          ),
+                          child: const Text('Complete Pool'),
                         ),
-                        child: const Text('Complete Pool'),
                       ),
-                    ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -626,7 +654,10 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                       final expected =
                           _resolveExpected(p, part, c, perHead);
                       totalExpected += expected;
-                      totalPaid += c?.paidAmount ?? 0.0;
+                      final st = c?.paymentStatus;
+                      if (st == 'paid' || st == 'partiallyPaid') {
+                        totalPaid += c?.paidAmount ?? 0.0;
+                      }
                     }
                     final totalDue =
                         (totalExpected - totalPaid).clamp(0.0, double.infinity);
@@ -692,16 +723,22 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                 ...confirmedParts.map((part) {
                   final c = contribByUser[part.userId];
                   final expected = _resolveExpected(p, part, c, perHead);
-                  final paid = c?.paidAmount ?? 0.0;
-                  final due = (expected - paid).clamp(0.0, double.infinity);
+                  final rawPaid = c?.paidAmount ?? 0.0;
+                  final payStatus = c?.paymentStatus ?? 'pending';
+                  final isPendingConfirm = payStatus == 'pendingConfirmation';
+                  final confirmedPaid =
+                      (payStatus == 'paid' || payStatus == 'partiallyPaid')
+                          ? rawPaid
+                          : 0.0;
+                  final due =
+                      (expected - confirmedPaid).clamp(0.0, double.infinity);
                   final isCustomUnset =
                       p.contributionMode == 'customContribution' &&
                           expected == 0 &&
-                          paid == 0;
+                          confirmedPaid == 0;
                   final isVoluntary =
                       p.contributionMode == 'voluntaryContribution';
-                  final payStatus = c?.paymentStatus ??
-                      (due == 0 && expected > 0 ? 'paid' : 'pending');
+                  final isMyRow = uid != null && part.userId == uid;
 
                   return Card(
                     child: ListTile(
@@ -714,25 +751,49 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                       ),
                       title: Text(part.displayName),
                       subtitle: Text(
-                        isVoluntary
-                            ? 'Pledged ₹${expected.toStringAsFixed(0)} • Paid ₹${paid.toStringAsFixed(0)}'
-                            : (isCustomUnset
-                                ? 'Share not set • Paid ₹0'
-                                : 'Share ₹${expected.toStringAsFixed(0)} • Paid ₹${paid.toStringAsFixed(0)} • Due ₹${due.toStringAsFixed(0)}'),
+                        isPendingConfirm
+                            ? 'Marked ₹${rawPaid.toStringAsFixed(0)} (${c?.paymentMethod ?? 'UPI'}) • Awaiting confirmation'
+                            : (isVoluntary
+                                ? 'Pledged ₹${expected.toStringAsFixed(0)} • Paid ₹${confirmedPaid.toStringAsFixed(0)}'
+                                : (isCustomUnset
+                                    ? 'Share not set • Paid ₹0'
+                                    : 'Share ₹${expected.toStringAsFixed(0)} • Paid ₹${confirmedPaid.toStringAsFixed(0)} • Due ₹${due.toStringAsFixed(0)}')),
                       ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           StatusChip(
-                            label: isCustomUnset
-                                ? 'UNSET'
-                                : (due > 0
-                                    ? 'Due ₹${due.toStringAsFixed(0)}'
-                                    : payStatus.toUpperCase()),
+                            label: isPendingConfirm
+                                ? 'PENDING CONFIRMATION'
+                                : (isCustomUnset
+                                    ? 'UNSET'
+                                    : (due > 0
+                                        ? 'Due ₹${due.toStringAsFixed(0)}'
+                                        : 'PAID')),
                             color: isCustomUnset
                                 ? Colors.grey
-                                : (due == 0 ? Colors.green : Colors.orange),
+                                : (isPendingConfirm
+                                    ? Colors.amber.shade800
+                                    : (due == 0
+                                        ? Colors.green
+                                        : Colors.orange)),
                           ),
+                          if (isMyRow &&
+                              !isTerminal &&
+                              !isPendingConfirm &&
+                              (due > 0 ||
+                                  (isVoluntary && confirmedPaid == 0)))
+                            TextButton(
+                              onPressed: () => _markPaidDialog(
+                                context,
+                                ref,
+                                communityId,
+                                p.purchaseId,
+                                part,
+                                expected,
+                              ),
+                              child: const Text('Mark Paid'),
+                            ),
                           if (isOrganizer &&
                               !isTerminal &&
                               p.contributionMode == 'customContribution')
@@ -748,17 +809,22 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                                 expected,
                               ),
                             ),
-                          if (isOrganizer && !isTerminal && due > 0)
+                          if (canConfirmPayments &&
+                              !isTerminal &&
+                              (isPendingConfirm || due > 0))
                             IconButton(
-                              tooltip: 'Mark Paid',
+                              tooltip: 'Confirm Payment',
                               icon: const Icon(Icons.check_circle_outline),
                               onPressed: () => repo.confirmContribution(
                                 communityId: communityId,
                                 purchaseId: p.purchaseId,
                                 targetUserId: part.userId,
                                 expectedAmount: expected,
-                                paidAmount: expected,
-                                paymentMethod: 'UPI',
+                                paidAmount:
+                                    isPendingConfirm ? rawPaid : expected,
+                                paymentMethod: c?.paymentMethod ?? 'UPI',
+                                transactionReference:
+                                    c?.transactionReference ?? '',
                               ),
                             ),
                         ],
@@ -789,6 +855,90 @@ class PurchaseDetailsScreen extends ConsumerWidget {
           : (c?.expectedAmount ?? 0.0);
     }
     return c?.expectedAmount ?? perHead;
+  }
+
+  Future<void> _markPaidDialog(
+    BuildContext context,
+    WidgetRef ref,
+    String communityId,
+    String purchaseId,
+    PoolParticipant part,
+    double expectedAmount,
+  ) async {
+    final amountCtrl = TextEditingController(
+      text: expectedAmount > 0 ? expectedAmount.toStringAsFixed(0) : '',
+    );
+    final refCtrl = TextEditingController();
+    var method = 'UPI';
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Mark Payment'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: amountCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Amount Paid (₹)'),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: method,
+                  decoration:
+                      const InputDecoration(labelText: 'Payment Method'),
+                  items: const [
+                    DropdownMenuItem(value: 'UPI', child: Text('UPI')),
+                    DropdownMenuItem(value: 'Cash', child: Text('Cash')),
+                    DropdownMenuItem(
+                        value: 'Bank Transfer', child: Text('Bank Transfer')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => method = v);
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: refCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Transaction Reference (optional)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Submit'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final paidAmount = double.tryParse(amountCtrl.text.trim()) ?? 0;
+    if (ok == true && paidAmount > 0) {
+      await ref
+          .read(poolingEquipmentRepositoryProvider)
+          .markPaymentPendingConfirmation(
+            communityId: communityId,
+            purchaseId: purchaseId,
+            userId: part.userId,
+            displayName: part.displayName,
+            expectedAmount: expectedAmount > 0 ? expectedAmount : paidAmount,
+            paidAmount: paidAmount,
+            paymentMethod: method,
+            transactionReference: refCtrl.text,
+          );
+    }
   }
 
   Future<void> _pledgeAmountDialog(
@@ -877,6 +1027,171 @@ class PurchaseDetailsScreen extends ConsumerWidget {
             expectedAmount: amount,
           );
     }
+  }
+
+  Future<void> _editCampaignSheet(
+    BuildContext context,
+    WidgetRef ref,
+    String communityId,
+    GroupPurchase p,
+  ) async {
+    var category = GroupBuyCategory.fromId(p.groupId);
+    final titleCtrl = TextEditingController(text: p.title);
+    final amountCtrl =
+        TextEditingController(text: p.targetAmount.toStringAsFixed(0));
+    final descCtrl = TextEditingController(text: p.description);
+    var mode = p.contributionMode;
+    var deadline = p.deadline ?? DateTime.now().add(const Duration(days: 7));
+    var saving = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            8,
+            20,
+            MediaQuery.viewInsetsOf(ctx).bottom + 24,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Edit Campaign',
+                  style: Theme.of(ctx).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 14),
+                DropdownButtonFormField<GroupBuyCategory>(
+                  initialValue: category,
+                  decoration: const InputDecoration(labelText: 'Category'),
+                  items: GroupBuyCategory.values
+                      .map(
+                        (c) => DropdownMenuItem(
+                          value: c,
+                          child: Text(c.label),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setSheetState(() => category = v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: titleCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Item / Campaign Title',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: amountCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Estimated Target / Market Total (₹)',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: const [
+                    'equalSplit',
+                    'customContribution',
+                    'voluntaryContribution',
+                  ].contains(mode)
+                      ? mode
+                      : 'equalSplit',
+                  decoration:
+                      const InputDecoration(labelText: 'Contribution Mode'),
+                  items: const [
+                    DropdownMenuItem(
+                        value: 'equalSplit', child: Text('Equal Split')),
+                    DropdownMenuItem(
+                        value: 'customContribution',
+                        child: Text('Custom Contribution')),
+                    DropdownMenuItem(
+                        value: 'voluntaryContribution',
+                        child: Text('Voluntary Contribution')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setSheetState(() => mode = v);
+                  },
+                ),
+                const SizedBox(height: 10),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    'Deadline: ${DateFormat('dd MMM yyyy').format(deadline)}',
+                  ),
+                  trailing: const Icon(Icons.calendar_today),
+                  onTap: () async {
+                    final picked = await showDatePicker(
+                      context: ctx,
+                      initialDate: deadline,
+                      firstDate: DateTime.now()
+                          .subtract(const Duration(days: 30)),
+                      lastDate: DateTime.now().add(const Duration(days: 365)),
+                    );
+                    if (picked != null) {
+                      setSheetState(() => deadline = picked);
+                    }
+                  },
+                ),
+                TextField(
+                  controller: descCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Specifications & Description',
+                  ),
+                ),
+                const SizedBox(height: 18),
+                FilledButton(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          final title = titleCtrl.text.trim();
+                          final target =
+                              double.tryParse(amountCtrl.text.trim()) ?? 0;
+                          if (title.length < 3 || target <= 0) return;
+                          setSheetState(() => saving = true);
+                          try {
+                            await ref
+                                .read(poolingEquipmentRepositoryProvider)
+                                .updatePurchase(
+                                  communityId: communityId,
+                                  purchaseId: p.purchaseId,
+                                  groupId: category.id,
+                                  title: title,
+                                  description: descCtrl.text,
+                                  targetAmount: target,
+                                  contributionMode: mode,
+                                  deadline: deadline,
+                                );
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          } on AppException catch (e) {
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                SnackBar(content: Text(e.message)),
+                              );
+                            }
+                          } finally {
+                            if (ctx.mounted) {
+                              setSheetState(() => saving = false);
+                            }
+                          }
+                        },
+                  child: const Text('Save Changes'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _addQuoteDialog(

@@ -187,6 +187,43 @@ class PoolingEquipmentRepository {
     }
   }
 
+  Future<void> markPaymentPendingConfirmation({
+    required String communityId,
+    required String purchaseId,
+    required String userId,
+    required String displayName,
+    required double expectedAmount,
+    required double paidAmount,
+    String paymentMethod = 'UPI',
+    String transactionReference = '',
+  }) async {
+    try {
+      final contribRef = _purchasesRef(communityId)
+          .doc(purchaseId)
+          .collection(AppConstants.contributionsSubcollection)
+          .doc(userId);
+      final now = FieldValue.serverTimestamp();
+      await contribRef.set(
+        {
+          'userId': userId,
+          'displayName': displayName,
+          'expectedAmount': expectedAmount,
+          'paidAmount': paidAmount,
+          'paymentStatus': 'pendingConfirmation',
+          'paymentMethod': paymentMethod.trim(),
+          'transactionReference': transactionReference.trim().isNotEmpty
+              ? transactionReference.trim()
+              : null,
+          'paidAt': now,
+          'updatedAt': now,
+        },
+        SetOptions(merge: true),
+      );
+    } catch (e) {
+      throw ExceptionMapper.map(e);
+    }
+  }
+
   Future<void> confirmContribution({
     required String communityId,
     required String purchaseId,
@@ -223,8 +260,11 @@ class PoolingEquipmentRepository {
             .collection(AppConstants.contributionsSubcollection)
             .doc(targetUserId);
         final prevSnap = await tx.get(contribRef);
-        final prevPaid = prevSnap.exists
-            ? ((prevSnap.data()?['paidAmount'] as num?)?.toDouble() ?? 0.0)
+        final prevData = prevSnap.data();
+        final prevStatus = prevData?['paymentStatus'] as String?;
+        final prevConfirmedPaid = (prevSnap.exists &&
+                (prevStatus == 'paid' || prevStatus == 'partiallyPaid'))
+            ? ((prevData?['paidAmount'] as num?)?.toDouble() ?? 0.0)
             : 0.0;
 
         var paymentStatus = 'pending';
@@ -254,11 +294,35 @@ class PoolingEquipmentRepository {
           SetOptions(merge: true),
         );
 
-        final delta = paidAmount - prevPaid;
+        final delta = paidAmount - prevConfirmedPaid;
         tx.update(purchaseRef, {
           'collectedAmount': FieldValue.increment(delta),
           'participants': FieldValue.arrayUnion([targetUserId]),
         });
+      });
+    } catch (e) {
+      throw ExceptionMapper.map(e);
+    }
+  }
+
+  Future<void> updatePurchase({
+    required String communityId,
+    required String purchaseId,
+    required String groupId,
+    required String title,
+    required String description,
+    required double targetAmount,
+    required String contributionMode,
+    DateTime? deadline,
+  }) async {
+    try {
+      await _purchasesRef(communityId).doc(purchaseId).update({
+        'groupId': groupId,
+        'title': title.trim(),
+        'description': description.trim(),
+        'targetAmount': targetAmount,
+        'contributionMode': contributionMode,
+        'deadline': deadline != null ? Timestamp.fromDate(deadline) : null,
       });
     } catch (e) {
       throw ExceptionMapper.map(e);
