@@ -1,0 +1,444 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:societyplay/core/constants/app_constants.dart';
+import 'package:societyplay/core/constants/role_permissions.dart';
+import 'package:societyplay/core/errors/app_exception.dart';
+import 'package:societyplay/core/utils/validators.dart';
+import 'package:societyplay/core/widgets/app_widgets.dart';
+import 'package:societyplay/data/models/sports_models.dart';
+import 'package:societyplay/data/repositories/providers.dart';
+import 'package:societyplay/features/society/community_discovery_screens.dart';
+
+class MatchListScreen extends ConsumerWidget {
+  const MatchListScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final matchesAsync = ref.watch(matchesProvider);
+    final role = ref.watch(currentCommunityRoleProvider);
+    final canCreate = RolePermissions.canOrganizeMatch(role);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: GestureDetector(
+          onTap: () => showCommunitySwitcherSheet(context, ref),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: const [
+              Text('Matches & Games'),
+              Icon(Icons.arrow_drop_down),
+            ],
+          ),
+        ),
+      ),
+      floatingActionButton: canCreate
+          ? FloatingActionButton.extended(
+              onPressed: () => context.push('/games/create'),
+              icon: const Icon(Icons.add),
+              label: const Text('Schedule Match'),
+            )
+          : null,
+      body: AsyncValueWidget<List<MatchEvent>>(
+        value: matchesAsync,
+        onRetry: () => ref.invalidate(matchesProvider),
+        data: (list) {
+          if (list.isEmpty) {
+            return EmptyStateWidget(
+              icon: Icons.sports_cricket_outlined,
+              title: 'No Matches Scheduled',
+              subtitle: 'Schedule a match for your society or play group.',
+              actionLabel: canCreate ? 'Schedule Match' : null,
+              onAction: canCreate ? () => context.push('/games/create') : null,
+            );
+          }
+          return ListView.separated(
+            padding: const EdgeInsets.all(16),
+            itemCount: list.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (ctx, i) {
+              final m = list[i];
+              return Card(
+                child: ListTile(
+                  leading: CircleAvatar(
+                    child: Icon(
+                      m.status == 'cancelled'
+                          ? Icons.cancel_outlined
+                          : Icons.sports_outlined,
+                    ),
+                  ),
+                  title: Text(m.matchName),
+                  subtitle: Text(
+                    '${m.sportType} • ${DateFormat('dd MMM').format(m.scheduledDate)} ${m.startTime}\n'
+                    '${m.location} • ${m.participants.length}/${m.participantLimit} players',
+                  ),
+                  isThreeLine: true,
+                  trailing: StatusChip(
+                    label: m.status,
+                    color: m.status == 'cancelled'
+                        ? Colors.red
+                        : (m.isFull ? Colors.orange : Colors.green),
+                  ),
+                  onTap: () => context.push('/games/${m.matchId}'),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+class CreateMatchScreen extends ConsumerStatefulWidget {
+  const CreateMatchScreen({super.key, this.initialGroupId});
+
+  final String? initialGroupId;
+
+  @override
+  ConsumerState<CreateMatchScreen> createState() => _CreateMatchScreenState();
+}
+
+class _CreateMatchScreenState extends ConsumerState<CreateMatchScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _nameCtrl = TextEditingController();
+  final _locationCtrl = TextEditingController();
+  final _startCtrl = TextEditingController(text: '07:00 AM');
+  final _endCtrl = TextEditingController(text: '09:00 AM');
+  final _limitCtrl = TextEditingController(text: '14');
+  String _sportType = AppConstants.sportTypes.first;
+  DateTime _date = DateTime.now().add(const Duration(days: 1));
+  bool _loading = false;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _locationCtrl.dispose();
+    _startCtrl.dispose();
+    _endCtrl.dispose();
+    _limitCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    final communityId = ref.read(activeCommunityIdProvider);
+    final uid = ref.read(authStateProvider).valueOrNull?.uid;
+    if (communityId == null || uid == null) return;
+
+    setState(() => _loading = true);
+    try {
+      await ref.read(sportsRepositoryProvider).createMatch(
+            communityId: communityId,
+            groupId: widget.initialGroupId ?? 'general',
+            matchName: _nameCtrl.text,
+            sportType: _sportType,
+            location: _locationCtrl.text,
+            scheduledDate: _date,
+            startTime: _startCtrl.text,
+            endTime: _endCtrl.text,
+            organizerId: uid,
+            participantLimit: int.tryParse(_limitCtrl.text) ?? 12,
+          );
+      if (mounted) context.pop();
+    } on AppException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Schedule Match')),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            children: [
+              TextFormField(
+                controller: _nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Match Name (e.g. Sunday Morning Cricket)',
+                ),
+                validator: (v) =>
+                    Validators.requiredText(v, 'Match name', minLength: 3),
+              ),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                initialValue: _sportType,
+                decoration: const InputDecoration(labelText: 'Sport'),
+                items: AppConstants.sportTypes
+                    .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setState(() => _sportType = v);
+                },
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: _locationCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Location / Court / Turf',
+                ),
+                validator: (v) => Validators.requiredText(v, 'Location'),
+              ),
+              const SizedBox(height: 14),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  'Date: ${DateFormat('EEE, dd MMM yyyy').format(_date)}',
+                ),
+                trailing: const Icon(Icons.calendar_today),
+                onTap: () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _date,
+                    firstDate: DateTime.now(),
+                    lastDate: DateTime.now().add(const Duration(days: 180)),
+                  );
+                  if (picked != null && mounted) setState(() => _date = picked);
+                },
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _startCtrl,
+                      decoration: const InputDecoration(labelText: 'Start Time'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _endCtrl,
+                      decoration: const InputDecoration(labelText: 'End Time'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: _limitCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Player Limit'),
+                validator: (v) => Validators.positiveNumber(v, 'player limit'),
+              ),
+              const SizedBox(height: 24),
+              FilledButton(
+                onPressed: _loading ? null : _submit,
+                child: const Text('Create Match'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class MatchDetailsScreen extends ConsumerWidget {
+  const MatchDetailsScreen({super.key, required this.matchId});
+
+  final String matchId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final communityId = ref.watch(activeCommunityIdProvider);
+    final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+    final role = ref.watch(currentCommunityRoleProvider);
+    if (communityId == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    final matchAsync = ref.watch(
+      matchByIdProvider((communityId: communityId, itemId: matchId)),
+    );
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Match Details')),
+      body: AsyncValueWidget<MatchEvent?>(
+        value: matchAsync,
+        data: (match) {
+          if (match == null) {
+            return const EmptyStateWidget(
+              icon: Icons.sports_outlined,
+              title: 'Match Not Found',
+              subtitle: 'This match may have been removed.',
+            );
+          }
+
+          final isJoined = uid != null && match.participants.contains(uid);
+          final isSub = uid != null && match.substitutes.contains(uid);
+          final canManage = match.organizerId == uid ||
+              RolePermissions.canOrganizeMatch(role);
+
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(match.matchName,
+                          style: Theme.of(context).textTheme.headlineSmall),
+                      const SizedBox(height: 8),
+                      Text('Sport: ${match.sportType}'),
+                      Text('Location: ${match.location}'),
+                      Text(
+                        'When: ${DateFormat('dd MMM yyyy').format(match.scheduledDate)} • ${match.startTime} - ${match.endTime}',
+                      ),
+                      Text(
+                        'Players: ${match.participants.length} / ${match.participantLimit} (Subs: ${match.substitutes.length})',
+                      ),
+                      const SizedBox(height: 10),
+                      StatusChip(
+                        label: match.status.toUpperCase(),
+                        color: match.status == 'cancelled'
+                            ? Colors.red
+                            : Colors.green,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (match.status != 'cancelled' && uid != null) ...[
+                if (!isJoined && !isSub)
+                  FilledButton(
+                    onPressed: () async {
+                      try {
+                        await ref.read(sportsRepositoryProvider).joinMatch(
+                              communityId: communityId,
+                              matchId: matchId,
+                              userId: uid,
+                              asSubstitute: match.isFull,
+                            );
+                      } on AppException catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context)
+                              .showSnackBar(SnackBar(content: Text(e.message)));
+                        }
+                      }
+                    },
+                    child: Text(
+                      match.isFull ? 'Join as Substitute' : 'Join Match',
+                    ),
+                  )
+                else
+                  OutlinedButton(
+                    onPressed: () => ref.read(sportsRepositoryProvider).leaveMatch(
+                          communityId: communityId,
+                          matchId: matchId,
+                          userId: uid,
+                        ),
+                    child: const Text('Leave Match'),
+                  ),
+              ],
+              const SizedBox(height: 12),
+              ListTile(
+                leading: const Icon(Icons.people_outline),
+                title: Text(
+                  'Participants (${match.participants.length}) & Attendance',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/games/$matchId/participants'),
+              ),
+              if (canManage && match.status != 'cancelled')
+                ListTile(
+                  leading: Icon(Icons.cancel_outlined,
+                      color: Theme.of(context).colorScheme.error),
+                  title: Text(
+                    'Cancel Match',
+                    style:
+                        TextStyle(color: Theme.of(context).colorScheme.error),
+                  ),
+                  onTap: () => ref.read(sportsRepositoryProvider).updateMatchStatus(
+                        communityId: communityId,
+                        matchId: matchId,
+                        status: 'cancelled',
+                      ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class ParticipantListScreen extends ConsumerWidget {
+  const ParticipantListScreen({super.key, required this.matchId});
+
+  final String matchId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final communityId = ref.watch(activeCommunityIdProvider);
+    final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+    final members = ref.watch(communityMembersProvider).valueOrNull ?? const [];
+    if (communityId == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    final matchAsync = ref.watch(
+      matchByIdProvider((communityId: communityId, itemId: matchId)),
+    );
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Match Participants')),
+      body: AsyncValueWidget<MatchEvent?>(
+        value: matchAsync,
+        data: (match) {
+          if (match == null) return const SizedBox.shrink();
+          final isOrganizer = match.organizerId == uid;
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Text('Players (${match.participants.length})',
+                  style: Theme.of(context).textTheme.titleMedium),
+              ...match.participants.map((pid) {
+                final m = members.where((x) => x.userId == pid).firstOrNull;
+                final present = match.attendance[pid] ?? false;
+                return CheckboxListTile(
+                  value: present,
+                  title: Text(m?.displayName ?? pid),
+                  subtitle: Text(m != null ? '@${m.username}' : 'Player'),
+                  onChanged: isOrganizer
+                      ? (v) => ref.read(sportsRepositoryProvider).markAttendance(
+                            communityId: communityId,
+                            matchId: matchId,
+                            userId: pid,
+                            present: v ?? false,
+                          )
+                      : null,
+                );
+              }),
+              if (match.substitutes.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text('Substitutes (${match.substitutes.length})',
+                    style: Theme.of(context).textTheme.titleMedium),
+                ...match.substitutes.map((sid) {
+                  final m = members.where((x) => x.userId == sid).firstOrNull;
+                  return ListTile(
+                    leading: const Icon(Icons.person_outline),
+                    title: Text(m?.displayName ?? sid),
+                    subtitle: const Text('Substitute'),
+                  );
+                }),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+}

@@ -1,0 +1,424 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:societyplay/core/constants/app_constants.dart';
+import 'package:societyplay/core/constants/role_permissions.dart';
+import 'package:societyplay/core/errors/app_exception.dart';
+import 'package:societyplay/core/utils/validators.dart';
+import 'package:societyplay/core/widgets/app_widgets.dart';
+import 'package:societyplay/data/models/sports_models.dart';
+import 'package:societyplay/data/repositories/providers.dart';
+import 'package:societyplay/features/society/community_discovery_screens.dart';
+
+class PlayGroupListScreen extends ConsumerWidget {
+  const PlayGroupListScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final community = ref.watch(activeCommunityProvider).valueOrNull;
+    final role = ref.watch(currentCommunityRoleProvider);
+    final groupsAsync = ref.watch(playGroupsProvider);
+    final canCreate = community != null &&
+        RolePermissions.canCreatePlayGroup(
+          role,
+          membersCanCreateGroups: community.settings.membersCanCreateGroups,
+        );
+
+    return Scaffold(
+      appBar: AppBar(
+        title: GestureDetector(
+          onTap: () => showCommunitySwitcherSheet(context, ref),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: const [
+              Text('Play Groups'),
+              Icon(Icons.arrow_drop_down),
+            ],
+          ),
+        ),
+      ),
+      floatingActionButton: canCreate
+          ? FloatingActionButton.extended(
+              onPressed: () => context.push('/groups/create'),
+              icon: const Icon(Icons.add),
+              label: const Text('New Group'),
+            )
+          : null,
+      body: AsyncValueWidget<List<PlayGroup>>(
+        value: groupsAsync,
+        onRetry: () => ref.invalidate(playGroupsProvider),
+        data: (list) {
+          if (list.isEmpty) {
+            return EmptyStateWidget(
+              icon: Icons.groups_2_outlined,
+              title: 'No Play Groups Yet',
+              subtitle:
+                  'Create a sports group like Evening Cricket or Kids Badminton.',
+              actionLabel: canCreate ? 'Create Play Group' : null,
+              onAction: canCreate ? () => context.push('/groups/create') : null,
+            );
+          }
+          return ListView.separated(
+            padding: const EdgeInsets.all(16),
+            itemCount: list.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (ctx, i) {
+              final g = list[i];
+              return Card(
+                child: ListTile(
+                  leading: CircleAvatar(
+                    child: Text(
+                      g.sportType.isNotEmpty ? g.sportType[0] : 'S',
+                    ),
+                  ),
+                  title: Text(g.groupName),
+                  subtitle: Text('${g.sportType} • ${g.approvalMode}'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/groups/${g.groupId}'),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+class CreatePlayGroupScreen extends ConsumerStatefulWidget {
+  const CreatePlayGroupScreen({super.key});
+
+  @override
+  ConsumerState<CreatePlayGroupScreen> createState() =>
+      _CreatePlayGroupScreenState();
+}
+
+class _CreatePlayGroupScreenState extends ConsumerState<CreatePlayGroupScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _nameCtrl = TextEditingController();
+  final _descCtrl = TextEditingController();
+  String _sportType = AppConstants.sportTypes.first;
+  String _visibility = 'societyMembersOnly';
+  String _approvalMode = 'openJoin';
+  bool _loading = false;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _descCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    final communityId = ref.read(activeCommunityIdProvider);
+    final profile = ref.read(userProfileProvider).valueOrNull;
+    if (communityId == null || profile == null) return;
+
+    setState(() => _loading = true);
+    try {
+      await ref.read(sportsRepositoryProvider).createPlayGroup(
+            communityId: communityId,
+            groupName: _nameCtrl.text,
+            sportType: _sportType,
+            description: _descCtrl.text,
+            createdBy: profile.userId,
+            creatorDisplayName: profile.displayName,
+            creatorUsername: profile.username,
+            creatorPhotoUrl: profile.photoUrl,
+            visibility: _visibility,
+            approvalMode: _approvalMode,
+          );
+      if (mounted) context.pop();
+    } on AppException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Create Play Group')),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            children: [
+              TextFormField(
+                controller: _nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Group Name (e.g. Evening Cricket)',
+                ),
+                validator: (v) =>
+                    Validators.requiredText(v, 'Group name', minLength: 3),
+              ),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                initialValue: _sportType,
+                decoration: const InputDecoration(labelText: 'Sport / Activity'),
+                items: AppConstants.sportTypes
+                    .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setState(() => _sportType = v);
+                },
+              ),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                initialValue: _visibility,
+                decoration: const InputDecoration(labelText: 'Visibility'),
+                items: const [
+                  DropdownMenuItem(
+                      value: 'societyMembersOnly',
+                      child: Text('Society Members Only')),
+                  DropdownMenuItem(value: 'inviteOnly', child: Text('Invite Only')),
+                  DropdownMenuItem(
+                      value: 'publicCommunity', child: Text('Public Community')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _visibility = v);
+                },
+              ),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                initialValue: _approvalMode,
+                decoration: const InputDecoration(labelText: 'Joining Mode'),
+                items: const [
+                  DropdownMenuItem(value: 'openJoin', child: Text('Open Join')),
+                  DropdownMenuItem(
+                      value: 'adminApproval', child: Text('Organizer Approval')),
+                  DropdownMenuItem(value: 'inviteOnly', child: Text('Invite Only')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _approvalMode = v);
+                },
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: _descCtrl,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: 'Description'),
+              ),
+              const SizedBox(height: 24),
+              FilledButton(
+                onPressed: _loading ? null : _submit,
+                child: const Text('Create Play Group'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class PlayGroupDetailsScreen extends ConsumerWidget {
+  const PlayGroupDetailsScreen({super.key, required this.groupId});
+
+  final String groupId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final communityId = ref.watch(activeCommunityIdProvider);
+    final profile = ref.watch(userProfileProvider).valueOrNull;
+    if (communityId == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Play Group')),
+        body: EmptyStateWidget(
+          icon: Icons.apartment_outlined,
+          title: 'No Active Community',
+          subtitle: 'Join or create a community to view play groups.',
+          actionLabel: 'Discover Communities',
+          onAction: () => context.go('/discover'),
+        ),
+      );
+    }
+
+    final key = (communityId: communityId, itemId: groupId);
+    final groupAsync = ref.watch(playGroupByIdProvider(key));
+    final membersAsync = ref.watch(groupMembersProvider(key));
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Play Group')),
+      body: AsyncValueWidget<PlayGroup?>(
+        value: groupAsync,
+        data: (group) {
+          if (group == null) {
+            return const EmptyStateWidget(
+              icon: Icons.group_off,
+              title: 'Group Not Found',
+              subtitle: 'This play group is no longer available.',
+            );
+          }
+          final members = membersAsync.valueOrNull ?? const <GroupMember>[];
+          final myMember = members
+              .where((m) => m.userId == profile?.userId && m.status != 'removed')
+              .firstOrNull;
+          final isOrganizer = group.organizerId == profile?.userId;
+
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(group.groupName,
+                          style: Theme.of(context).textTheme.headlineSmall),
+                      const SizedBox(height: 6),
+                      Text('${group.sportType} • ${group.visibility}'),
+                      if (group.description.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Text(group.description),
+                      ],
+                      const SizedBox(height: 16),
+                      if (myMember == null && profile != null)
+                        FilledButton(
+                          onPressed: () async {
+                            try {
+                              await ref.read(sportsRepositoryProvider).joinPlayGroup(
+                                    communityId: communityId,
+                                    groupId: groupId,
+                                    userId: profile.userId,
+                                    displayName: profile.displayName,
+                                    username: profile.username,
+                                    photoUrl: profile.photoUrl,
+                                    approvalMode: group.approvalMode,
+                                  );
+                            } on AppException catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(e.message)),
+                                );
+                              }
+                            }
+                          },
+                          child: Text(
+                            group.approvalMode == 'openJoin'
+                                ? 'Join Group'
+                                : 'Request to Join Group',
+                          ),
+                        )
+                      else if (myMember != null && !isOrganizer)
+                        OutlinedButton(
+                          onPressed: () => ref
+                              .read(sportsRepositoryProvider)
+                              .leavePlayGroup(
+                                communityId: communityId,
+                                groupId: groupId,
+                                userId: profile!.userId,
+                              ),
+                          child: Text(
+                            myMember.status == 'pending'
+                                ? 'Pending Approval (Cancel)'
+                                : 'Leave Group',
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              ListTile(
+                leading: const Icon(Icons.people_outline),
+                title: Text(
+                  'Group Members (${members.where((m) => m.status == 'active').length})',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/groups/$groupId/members'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.sports_cricket_outlined),
+                title: const Text('Schedule a Match for this Group'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/games/create?groupId=$groupId'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class GroupMembersScreen extends ConsumerWidget {
+  const GroupMembersScreen({super.key, required this.groupId});
+
+  final String groupId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final communityId = ref.watch(activeCommunityIdProvider);
+    final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+    if (communityId == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Play Group')),
+        body: EmptyStateWidget(
+          icon: Icons.apartment_outlined,
+          title: 'No Active Community',
+          subtitle: 'Join or create a community to view play groups.',
+          actionLabel: 'Discover Communities',
+          onAction: () => context.go('/discover'),
+        ),
+      );
+    }
+
+    final key = (communityId: communityId, itemId: groupId);
+    final group = ref.watch(playGroupByIdProvider(key)).valueOrNull;
+    final membersAsync = ref.watch(groupMembersProvider(key));
+    final isOrganizer = group?.organizerId == uid;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Group Members')),
+      body: AsyncValueWidget<List<GroupMember>>(
+        value: membersAsync,
+        data: (list) {
+          final visible = list.where((m) => m.status != 'removed').toList();
+          if (visible.isEmpty) {
+            return const EmptyStateWidget(
+              icon: Icons.people_outline,
+              title: 'No Members',
+              subtitle: 'No members in this play group yet.',
+            );
+          }
+          return ListView.builder(
+            itemCount: visible.length,
+            itemBuilder: (ctx, i) {
+              final m = visible[i];
+              return ListTile(
+                leading: CircleAvatar(
+                  child: Text(
+                    m.displayName.isNotEmpty ? m.displayName[0] : '?',
+                  ),
+                ),
+                title: Text(m.displayName),
+                subtitle: Text('@${m.username} • ${m.role} • ${m.status}'),
+                trailing: (isOrganizer && m.status == 'pending')
+                    ? TextButton(
+                        onPressed: () => ref
+                            .read(sportsRepositoryProvider)
+                            .updateGroupMemberStatus(
+                              communityId: communityId,
+                              groupId: groupId,
+                              userId: m.userId,
+                              status: 'active',
+                            ),
+                        child: const Text('Approve'),
+                      )
+                    : null,
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}

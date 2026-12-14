@@ -1,0 +1,968 @@
+rules_version = '2';
+
+// =============================================================================
+// Assumed Data Model — SocietyPlay Cloud Firestore (Firebase Spark-Tier)
+// =============================================================================
+//
+// Spark-tier architecture: NO Cloud Functions, NO Firebase Storage.
+// All multi-document operations run via authenticated client Firestore
+// transactions and WriteBatches, validated by these Security Rules.
+//
+// 1. Collection: users/{userId}
+//    Fields:
+//      - userId: string (required, immutable, == userId)
+//      - displayName: string (required, 1..80 chars)
+//      - username: string (required, immutable, 3..30 chars)
+//      - normalizedUsername: string (required, immutable, 3..30 chars)
+//      - email: string (required, immutable, valid email <= 320 chars)
+//      - photoUrl: string | null (optional, valid http/https URL <= 2048 chars)
+//      - authProvider: string (optional, immutable, <= 40 chars)
+//      - emailVerified: bool (optional)
+//      - phoneNumber: string | null (optional, <= 20 chars)
+//      - createdAt: timestamp (required, immutable)
+//      - updatedAt: timestamp (required)
+//      - accountStatus: string (required, immutable, ['active', 'suspended', 'deleted', 'pending'])
+//      - lastActiveCommunityId: string | null (optional, <= 128 chars)
+//      - lastActiveCommunityType: string | null (optional, <= 40 chars)
+//      - notificationPreferences: map | null (optional, <= 20 keys)
+//      - fcmTokens: list | null (optional, <= 20 items)
+//
+// 2. Collection: users/{userId}/memberships/{communityId}
+//    Fields: communityId, communityName, communityType, role, membershipStatus, logoUrl, joinedAt
+//    Access: Owner read; owner (on create/open-join/invite/leave) or community admin write.
+//
+// 3. Collection: usernames/{normalizedUsername}
+//    Fields: userId, email, authProvider, createdAt
+//    Access: Exact-key get allowed (pre-auth login/availability); list false; signed-in create/delete by owner.
+//
+// 4. Collection: societies/{communityId}
+//    Fields: communityId, name, normalizedName, code, address, locality, city, state, country,
+//            logoUrl, description, communityType, societyType, status, ownerId,
+//            approvalMode, memberCount, blocks, settings, createdAt, updatedAt
+//    Access: Signed-in read; owner create; admin/owner update or transactional memberCount +/-1.
+//
+// 5. Collection: societies/{communityId}/members/{userId}
+//    Fields: userId, displayName, username, photoUrl, role, membershipStatus,
+//            block, flatNumber, memberType, joinedAt, approvedBy, approvedAt
+//    Access: Active member read; self-create (member, or owner matching society.ownerId via getAfter)
+//            or community admin create; community admin update (owner role protected).
+//
+// 6. Collection: societies/{communityId}/joinRequests/{requestId}
+//    Fields: requestId, userId, displayName, username, photoUrl, requestedBlock, flatNumber,
+//            memberType, invitationSource, status, requestedAt, reviewedBy, reviewedAt, rejectionReason
+//    Access: Requester or community admin read; requester create pending; requester cancel or admin review.
+//
+// 7. Collection: societies/{communityId}/invitations/{invitationId}
+//    Fields: invitationId, communityId, invitationType, targetGroupId, createdBy,
+//            expiresAt, maxUses, currentUses, approvalRequired, status
+//    Access: Signed-in read (QR/link validation); admin create; admin update or signed-in currentUses +1.
+//
+// 8. Collection: societies/{communityId}/groups/{groupId}
+//    Fields: groupName, sportType, description, createdBy, organizerId, visibility,
+//            approvalMode, status, memberCount, createdAt
+//
+// 9. Collection: societies/{communityId}/groups/{groupId}/members/{userId}
+//    Fields: userId, displayName, username, photoUrl, role, status, joinedAt
+//
+// 10. Collection: societies/{communityId}/matches/{matchId}
+//     Fields: groupId, matchName, sportType, location, scheduledDate, startTime,
+//             endTime, organizerId, participantLimit, participants, substitutes,
+//             attendance, status, createdAt
+//
+// 11. Collection: societies/{communityId}/purchases/{purchaseId}
+//     Fields: groupId, title, description, createdBy, targetAmount, collectedAmount,
+//             contributionMode, deadline, status, participants, receiptUrls,
+//             selectedQuotationId, selectedQuotationPrice,
+//             payeeUid, payeeName, payeePaymentDetails, createdAt
+//
+// 11a. Collection: societies/{communityId}/purchases/{purchaseId}/participants/{userId}
+//      Fields: userId, displayName, username, quantity, participationStatus,
+//              notes, pledgedAmount, joinedAt, updatedAt
+//
+// 11b. Collection: societies/{communityId}/purchases/{purchaseId}/quotations/{quotationId}
+//      Fields: quotationId, providerName, pricePerUnit, totalEstimate,
+//              notes, isSelected, createdBy, createdAt
+//
+// 12. Collection: societies/{communityId}/purchases/{purchaseId}/contributions/{userId}
+//     Fields: userId, displayName, expectedAmount, paidAmount, paymentStatus,
+//             paymentMethod, transactionReference, confirmedBy, paidAt, updatedAt
+//
+// 13. Collection: societies/{communityId}/equipment/{equipmentId}
+//     Fields: groupId, name, category, description, quantity, availableQuantity,
+//             condition, ownershipType, purchaseId, createdBy, status
+//
+// 14. Collection: societies/{communityId}/equipment/{equipmentId}/transactions/{transactionId}
+//     Fields: transactionId, userId, displayName, transactionType, quantity, reservedFrom,
+//             reservedUntil, returnedAt, notes, status, createdAt
+//
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Core Helper Functions
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+        request.resource.data[field].size() >= minLen &&
+        request.resource.data[field].size() <= maxLen;
+    }
+
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] == null ||
+        (request.resource.data[field] is string &&
+         request.resource.data[field].size() >= minLen &&
+         request.resource.data[field].size() <= maxLen);
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 2048 &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidOptionalUrl(field) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] == null ||
+        isValidUrl(request.resource.data[field]);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 320 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    function isValidOptionalList(field, maxSize) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] == null ||
+        isValidList(request.resource.data[field], maxSize);
+    }
+
+    function isValidOptionalMap(field, maxKeys) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] == null ||
+        (request.resource.data[field] is map &&
+         request.resource.data[field].keys().size() <= maxKeys);
+    }
+
+    function isValidOptionalTimestamp(field) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] == null ||
+        request.resource.data[field] is timestamp;
+    }
+
+    // =========================================================================
+    // Society, Group & Purchase Membership Helpers
+    // =========================================================================
+
+    function isActiveMember(communityId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/societies/$(communityId)/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/societies/$(communityId)/members/$(request.auth.uid)).data.membershipStatus == 'active';
+    }
+
+    function hasSocietyRole(communityId, roles) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/societies/$(communityId)/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/societies/$(communityId)/members/$(request.auth.uid)).data.membershipStatus == 'active' &&
+        get(/databases/$(database)/documents/societies/$(communityId)/members/$(request.auth.uid)).data.role in roles;
+    }
+
+    function isCommunityOwner(communityId) {
+      return hasSocietyRole(communityId, ['owner']);
+    }
+
+    function isCommunityAdmin(communityId) {
+      return hasSocietyRole(communityId, ['owner', 'admin']);
+    }
+
+    function isCommunityStaff(communityId) {
+      return hasSocietyRole(communityId, ['owner', 'admin', 'sportsCoordinator']);
+    }
+
+    function isGroupOrganizer(communityId, groupId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/societies/$(communityId)/groups/$(groupId)) &&
+        get(/databases/$(database)/documents/societies/$(communityId)/groups/$(groupId)).data.organizerId == request.auth.uid;
+    }
+
+    function isGroupOrganizerAfter(communityId, groupId) {
+      return isSignedIn() &&
+        getAfter(/databases/$(database)/documents/societies/$(communityId)/groups/$(groupId)).data.organizerId == request.auth.uid;
+    }
+
+    function isPurchaseCreator(communityId, purchaseId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/societies/$(communityId)/purchases/$(purchaseId)) &&
+        get(/databases/$(database)/documents/societies/$(communityId)/purchases/$(purchaseId)).data.createdBy == request.auth.uid;
+    }
+
+    function societyAllowsMemberGroups(communityId) {
+      return exists(/databases/$(database)/documents/societies/$(communityId)) &&
+        'settings' in get(/databases/$(database)/documents/societies/$(communityId)).data &&
+        get(/databases/$(database)/documents/societies/$(communityId)).data.settings is map &&
+        'membersCanCreateGroups' in get(/databases/$(database)/documents/societies/$(communityId)).data.settings &&
+        get(/databases/$(database)/documents/societies/$(communityId)).data.settings.membersCanCreateGroups == true;
+    }
+
+    // =========================================================================
+    // Domain Validators (Used in BOTH create and update)
+    // =========================================================================
+
+    function isValidUser(data, userId) {
+      return hasOnlyAllowedFields([
+          'userId', 'displayName', 'username', 'normalizedUsername', 'email',
+          'photoUrl', 'authProvider', 'emailVerified', 'phoneNumber',
+          'createdAt', 'updatedAt', 'accountStatus', 'lastActiveCommunityId',
+          'lastActiveCommunityType', 'notificationPreferences', 'fcmTokens'
+        ]) &&
+        hasRequiredFields([
+          'userId', 'displayName', 'username', 'normalizedUsername',
+          'email', 'createdAt', 'updatedAt', 'accountStatus'
+        ]) &&
+        data.userId is string && data.userId == userId &&
+        validStringLength('displayName', 1, 80) &&
+        validStringLength('username', 3, 30) &&
+        validStringLength('normalizedUsername', 3, 30) &&
+        isValidEmail(data.email) &&
+        isValidOptionalUrl('photoUrl') &&
+        isValidOptionalString('authProvider', 1, 40) &&
+        (!('emailVerified' in data) || data.emailVerified is bool) &&
+        isValidOptionalString('phoneNumber', 0, 20) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.accountStatus in ['active', 'suspended', 'deleted', 'pending'] &&
+        isValidOptionalString('lastActiveCommunityId', 1, 128) &&
+        isValidOptionalString('lastActiveCommunityType', 1, 40) &&
+        isValidOptionalMap('notificationPreferences', 20) &&
+        isValidOptionalList('fcmTokens', 20);
+    }
+
+    function isValidUserMembership(data, communityId) {
+      return hasOnlyAllowedFields([
+          'communityId', 'communityName', 'communityType', 'role',
+          'membershipStatus', 'logoUrl', 'joinedAt'
+        ]) &&
+        hasRequiredFields([
+          'communityId', 'communityName', 'communityType',
+          'role', 'membershipStatus'
+        ]) &&
+        data.communityId is string && data.communityId == communityId &&
+        validStringLength('communityName', 1, 100) &&
+        validStringLength('communityType', 1, 40) &&
+        data.role in ['owner', 'admin', 'sportsCoordinator', 'member', 'guest'] &&
+        data.membershipStatus in ['active', 'suspended', 'removed'] &&
+        isValidOptionalUrl('logoUrl') &&
+        isValidOptionalTimestamp('joinedAt');
+    }
+
+    function isValidUsernameDoc(data) {
+      return hasOnlyAllowedFields(['userId', 'email', 'authProvider', 'createdAt']) &&
+        hasRequiredFields(['userId', 'createdAt']) &&
+        validStringLength('userId', 1, 128) &&
+        isValidOptionalString('email', 0, 320) &&
+        isValidOptionalString('authProvider', 0, 40) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSociety(data) {
+      return hasOnlyAllowedFields([
+          'communityId', 'name', 'normalizedName', 'code', 'address', 'locality', 'city',
+          'state', 'country', 'logoUrl', 'description', 'communityType',
+          'societyType', 'status', 'ownerId', 'approvalMode', 'memberCount',
+          'blocks', 'settings', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'name', 'normalizedName', 'code', 'status', 'ownerId',
+          'memberCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidOptionalString('communityId', 1, 128) &&
+        validStringLength('name', 1, 100) &&
+        validStringLength('normalizedName', 1, 100) &&
+        validStringLength('code', 4, 20) &&
+        isValidOptionalString('address', 0, 300) &&
+        isValidOptionalString('locality', 0, 100) &&
+        isValidOptionalString('city', 0, 100) &&
+        isValidOptionalString('state', 0, 100) &&
+        isValidOptionalString('country', 0, 100) &&
+        isValidOptionalUrl('logoUrl') &&
+        isValidOptionalString('description', 0, 1000) &&
+        isValidOptionalString('communityType', 1, 40) &&
+        isValidOptionalString('societyType', 1, 40) &&
+        data.status in ['active', 'inactive', 'suspended', 'archived', 'unverified', 'verified'] &&
+        validStringLength('ownerId', 1, 128) &&
+        (!('approvalMode' in data) || data.approvalMode == null ||
+          data.approvalMode in ['adminApproval', 'autoApprove', 'inviteOnly', 'openJoin', 'open']) &&
+        data.memberCount is int && data.memberCount >= 0 &&
+        isValidOptionalList('blocks', 100) &&
+        isValidOptionalMap('settings', 30) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSocietyMember(data, userId) {
+      return hasOnlyAllowedFields([
+          'userId', 'displayName', 'username', 'photoUrl', 'role',
+          'membershipStatus', 'block', 'flatNumber', 'memberType',
+          'joinedAt', 'approvedBy', 'approvedAt'
+        ]) &&
+        hasRequiredFields([
+          'userId', 'displayName', 'role', 'membershipStatus', 'joinedAt'
+        ]) &&
+        data.userId is string && data.userId == userId &&
+        validStringLength('displayName', 1, 80) &&
+        isValidOptionalString('username', 0, 30) &&
+        isValidOptionalUrl('photoUrl') &&
+        data.role in ['owner', 'admin', 'sportsCoordinator', 'member', 'guest'] &&
+        data.membershipStatus in ['active', 'suspended', 'removed'] &&
+        isValidOptionalString('block', 0, 50) &&
+        isValidOptionalString('flatNumber', 0, 30) &&
+        isValidOptionalString('memberType', 1, 40) &&
+        data.joinedAt is timestamp &&
+        isValidOptionalString('approvedBy', 1, 128) &&
+        isValidOptionalTimestamp('approvedAt');
+    }
+
+    function isValidJoinRequest(data) {
+      return hasOnlyAllowedFields([
+          'requestId', 'userId', 'displayName', 'username', 'photoUrl', 'requestedBlock',
+          'flatNumber', 'memberType', 'invitationSource', 'status',
+          'requestedAt', 'reviewedBy', 'reviewedAt', 'rejectionReason'
+        ]) &&
+        hasRequiredFields(['userId', 'displayName', 'status', 'requestedAt']) &&
+        isValidOptionalString('requestId', 1, 128) &&
+        validStringLength('userId', 1, 128) &&
+        validStringLength('displayName', 1, 80) &&
+        isValidOptionalString('username', 0, 30) &&
+        isValidOptionalUrl('photoUrl') &&
+        isValidOptionalString('requestedBlock', 0, 50) &&
+        isValidOptionalString('flatNumber', 0, 30) &&
+        isValidOptionalString('memberType', 1, 40) &&
+        isValidOptionalString('invitationSource', 1, 100) &&
+        data.status in ['pending', 'approved', 'rejected', 'cancelled'] &&
+        data.requestedAt is timestamp &&
+        isValidOptionalString('reviewedBy', 1, 128) &&
+        isValidOptionalTimestamp('reviewedAt') &&
+        isValidOptionalString('rejectionReason', 0, 500);
+    }
+
+    function isValidInvitation(data, communityId, invitationId) {
+      return hasOnlyAllowedFields([
+          'invitationId', 'communityId', 'invitationType', 'targetGroupId',
+          'createdBy', 'expiresAt', 'maxUses', 'currentUses',
+          'approvalRequired', 'status'
+        ]) &&
+        hasRequiredFields([
+          'invitationId', 'communityId', 'invitationType', 'createdBy',
+          'expiresAt', 'maxUses', 'currentUses', 'approvalRequired', 'status'
+        ]) &&
+        data.invitationId is string && data.invitationId == invitationId &&
+        data.communityId is string && data.communityId == communityId &&
+        data.invitationType in ['society', 'privateCommunity', 'playGroup'] &&
+        isValidOptionalString('targetGroupId', 1, 128) &&
+        (data.invitationType != 'playGroup' ||
+          (data.targetGroupId is string && data.targetGroupId.size() > 0)) &&
+        validStringLength('createdBy', 1, 128) &&
+        data.expiresAt is timestamp &&
+        data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 10000 &&
+        data.currentUses is int && data.currentUses >= 0 && data.currentUses <= data.maxUses &&
+        data.approvalRequired is bool &&
+        data.status in ['active', 'revoked', 'expired'];
+    }
+
+    function isValidGroup(data) {
+      return hasOnlyAllowedFields([
+          'groupName', 'sportType', 'description', 'createdBy', 'organizerId',
+          'visibility', 'approvalMode', 'status', 'memberCount', 'createdAt'
+        ]) &&
+        hasRequiredFields([
+          'groupName', 'sportType', 'createdBy', 'organizerId',
+          'visibility', 'approvalMode', 'status', 'memberCount', 'createdAt'
+        ]) &&
+        validStringLength('groupName', 1, 100) &&
+        validStringLength('sportType', 1, 50) &&
+        isValidOptionalString('description', 0, 1000) &&
+        validStringLength('createdBy', 1, 128) &&
+        validStringLength('organizerId', 1, 128) &&
+        data.visibility in ['societyMembersOnly', 'inviteOnly', 'publicCommunity'] &&
+        data.approvalMode in ['openJoin', 'adminApproval', 'inviteOnly'] &&
+        data.status in ['active', 'inactive', 'archived'] &&
+        data.memberCount is int && data.memberCount >= 0 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidGroupMember(data, userId) {
+      return hasOnlyAllowedFields([
+          'userId', 'displayName', 'username', 'photoUrl',
+          'role', 'status', 'joinedAt'
+        ]) &&
+        hasRequiredFields(['userId', 'displayName', 'role', 'status', 'joinedAt']) &&
+        data.userId is string && data.userId == userId &&
+        validStringLength('displayName', 1, 80) &&
+        isValidOptionalString('username', 0, 30) &&
+        isValidOptionalUrl('photoUrl') &&
+        data.role in ['organizer', 'moderator', 'member'] &&
+        data.status in ['active', 'pending', 'removed'] &&
+        data.joinedAt is timestamp;
+    }
+
+    function isValidMatch(data) {
+      return hasOnlyAllowedFields([
+          'groupId', 'matchName', 'sportType', 'location', 'scheduledDate',
+          'startTime', 'endTime', 'organizerId', 'participantLimit',
+          'participants', 'substitutes', 'attendance', 'status', 'createdAt'
+        ]) &&
+        hasRequiredFields([
+          'groupId', 'matchName', 'sportType', 'scheduledDate',
+          'organizerId', 'participantLimit', 'participants',
+          'substitutes', 'status', 'createdAt'
+        ]) &&
+        validStringLength('groupId', 1, 128) &&
+        validStringLength('matchName', 1, 120) &&
+        validStringLength('sportType', 1, 50) &&
+        isValidOptionalString('location', 0, 200) &&
+        data.scheduledDate is timestamp &&
+        isValidOptionalString('startTime', 0, 30) &&
+        isValidOptionalString('endTime', 0, 30) &&
+        validStringLength('organizerId', 1, 128) &&
+        data.participantLimit is int && data.participantLimit >= 1 && data.participantLimit <= 200 &&
+        isValidList(data.participants, 200) &&
+        isValidList(data.substitutes, 50) &&
+        isValidOptionalMap('attendance', 250) &&
+        data.status in [
+          'scheduled', 'registrationOpen', 'registrationClosed',
+          'inProgress', 'completed', 'cancelled'
+        ] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPurchase(data) {
+      return hasOnlyAllowedFields([
+          'groupId', 'title', 'description', 'createdBy', 'targetAmount',
+          'collectedAmount', 'contributionMode', 'deadline', 'status',
+          'participants', 'receiptUrls', 'selectedQuotationId',
+          'selectedQuotationPrice', 'payeeUid', 'payeeName',
+          'payeePaymentDetails', 'createdAt'
+        ]) &&
+        hasRequiredFields([
+          'title', 'createdBy', 'targetAmount', 'collectedAmount',
+          'contributionMode', 'status', 'participants', 'createdAt'
+        ]) &&
+        isValidOptionalString('groupId', 0, 128) &&
+        validStringLength('title', 1, 150) &&
+        isValidOptionalString('description', 0, 2000) &&
+        validStringLength('createdBy', 1, 128) &&
+        data.targetAmount is number && data.targetAmount > 0 && data.targetAmount <= 10000000 &&
+        data.collectedAmount is number && data.collectedAmount >= 0 && data.collectedAmount <= 10000000 &&
+        data.contributionMode in [
+          'equalSplit', 'fixedAmount', 'voluntary', 'custom',
+          'customContribution', 'voluntaryContribution'
+        ] &&
+        isValidOptionalTimestamp('deadline') &&
+        data.status in [
+          'open', 'openForEnrollment', 'offerAvailable', 'confirmationPending',
+          'confirmed', 'active', 'collecting', 'completed', 'closed', 'cancelled'
+        ] &&
+        isValidList(data.participants, 500) &&
+        isValidOptionalList('receiptUrls', 20) &&
+        isValidOptionalString('selectedQuotationId', 1, 128) &&
+        (!('selectedQuotationPrice' in data) ||
+         data.selectedQuotationPrice == null ||
+         (data.selectedQuotationPrice is number &&
+          data.selectedQuotationPrice >= 0 &&
+          data.selectedQuotationPrice <= 10000000)) &&
+        isValidOptionalString('payeeUid', 0, 128) &&
+        isValidOptionalString('payeeName', 0, 80) &&
+        isValidOptionalString('payeePaymentDetails', 0, 300) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPurchaseParticipant(data, userId) {
+      return hasOnlyAllowedFields([
+          'userId', 'displayName', 'username', 'quantity',
+          'participationStatus', 'notes', 'pledgedAmount',
+          'joinedAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'userId', 'displayName', 'quantity', 'participationStatus'
+        ]) &&
+        data.userId is string && data.userId == userId &&
+        validStringLength('displayName', 1, 80) &&
+        isValidOptionalString('username', 0, 30) &&
+        data.quantity is int && data.quantity >= 1 && data.quantity <= 100 &&
+        data.participationStatus in ['interested', 'maybe', 'confirmed', 'withdrawn'] &&
+        isValidOptionalString('notes', 0, 500) &&
+        (!('pledgedAmount' in data) ||
+         data.pledgedAmount == null ||
+         (data.pledgedAmount is number &&
+          data.pledgedAmount >= 0 &&
+          data.pledgedAmount <= 10000000)) &&
+        isValidOptionalTimestamp('joinedAt') &&
+        isValidOptionalTimestamp('updatedAt');
+    }
+
+    function isValidPurchaseQuotation(data) {
+      return hasOnlyAllowedFields([
+          'quotationId', 'providerName', 'pricePerUnit', 'totalEstimate',
+          'notes', 'isSelected', 'createdBy', 'createdAt'
+        ]) &&
+        hasRequiredFields([
+          'providerName', 'pricePerUnit', 'totalEstimate', 'isSelected', 'createdBy'
+        ]) &&
+        isValidOptionalString('quotationId', 1, 128) &&
+        validStringLength('providerName', 1, 120) &&
+        data.pricePerUnit is number && data.pricePerUnit >= 0 && data.pricePerUnit <= 10000000 &&
+        data.totalEstimate is number && data.totalEstimate >= 0 && data.totalEstimate <= 10000000 &&
+        isValidOptionalString('notes', 0, 1000) &&
+        data.isSelected is bool &&
+        validStringLength('createdBy', 1, 128) &&
+        isValidOptionalTimestamp('createdAt');
+    }
+
+    function isValidContribution(data, userId) {
+      return hasOnlyAllowedFields([
+          'userId', 'displayName', 'expectedAmount', 'paidAmount',
+          'paymentStatus', 'paymentMethod', 'transactionReference',
+          'confirmedBy', 'paidAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'userId', 'displayName', 'expectedAmount', 'paidAmount', 'paymentStatus'
+        ]) &&
+        data.userId is string && data.userId == userId &&
+        validStringLength('displayName', 1, 80) &&
+        data.expectedAmount is number && data.expectedAmount >= 0 && data.expectedAmount <= 10000000 &&
+        data.paidAmount is number && data.paidAmount >= 0 && data.paidAmount <= 10000000 &&
+        data.paymentStatus in [
+          'pending', 'partial', 'partiallyPaid', 'paid', 'waived', 'refunded', 'cancelled'
+        ] &&
+        isValidOptionalString('paymentMethod', 0, 50) &&
+        isValidOptionalString('transactionReference', 0, 150) &&
+        isValidOptionalString('confirmedBy', 1, 128) &&
+        isValidOptionalTimestamp('paidAt') &&
+        isValidOptionalTimestamp('updatedAt');
+    }
+
+    function isValidEquipment(data) {
+      return hasOnlyAllowedFields([
+          'groupId', 'name', 'category', 'description', 'quantity',
+          'availableQuantity', 'condition', 'ownershipType',
+          'purchaseId', 'createdBy', 'status'
+        ]) &&
+        hasRequiredFields([
+          'name', 'category', 'quantity', 'availableQuantity',
+          'condition', 'ownershipType', 'createdBy', 'status'
+        ]) &&
+        isValidOptionalString('groupId', 0, 128) &&
+        validStringLength('name', 1, 120) &&
+        validStringLength('category', 1, 60) &&
+        isValidOptionalString('description', 0, 1000) &&
+        data.quantity is int && data.quantity >= 0 && data.quantity <= 10000 &&
+        data.availableQuantity is int && data.availableQuantity >= 0 &&
+        data.availableQuantity <= data.quantity &&
+        data.condition in ['new', 'good', 'fair', 'poor', 'damaged'] &&
+        data.ownershipType in ['society', 'group', 'sharedPurchase', 'donated'] &&
+        isValidOptionalString('purchaseId', 0, 128) &&
+        validStringLength('createdBy', 1, 128) &&
+        data.status in [
+          'available', 'active', 'borrowed', 'reserved', 'inUse',
+          'maintenance', 'retired', 'lost', 'unavailable'
+        ];
+    }
+
+    function isValidEquipmentTransaction(data) {
+      return hasOnlyAllowedFields([
+          'transactionId', 'userId', 'displayName', 'transactionType', 'quantity',
+          'reservedFrom', 'reservedUntil', 'returnedAt', 'notes',
+          'status', 'createdAt'
+        ]) &&
+        hasRequiredFields([
+          'userId', 'displayName', 'transactionType', 'quantity',
+          'reservedFrom', 'reservedUntil', 'status'
+        ]) &&
+        isValidOptionalString('transactionId', 1, 128) &&
+        validStringLength('userId', 1, 128) &&
+        validStringLength('displayName', 1, 80) &&
+        data.transactionType in ['borrow', 'reserve', 'return', 'maintenance'] &&
+        data.quantity is int && data.quantity >= 1 && data.quantity <= 1000 &&
+        data.reservedFrom is timestamp &&
+        data.reservedUntil is timestamp &&
+        isValidOptionalTimestamp('returnedAt') &&
+        isValidOptionalString('notes', 0, 1000) &&
+        data.status in [
+          'active', 'pending', 'approved', 'borrowed',
+          'returned', 'completed', 'cancelled', 'overdue'
+        ] &&
+        isValidOptionalTimestamp('createdAt');
+    }
+
+    // =========================================================================
+    // 1. users/{userId}
+    // =========================================================================
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        request.auth.uid == userId &&
+        request.resource.data.userId == userId &&
+        request.resource.data.accountStatus in ['active', 'pending'] &&
+        isValidUser(request.resource.data, userId);
+      allow update: if isSignedIn() &&
+        request.auth.uid == userId &&
+        request.resource.data.userId == userId &&
+        areImmutableFieldsUnchanged([
+          'userId', 'username', 'normalizedUsername', 'email',
+          'authProvider', 'accountStatus', 'createdAt'
+        ]) &&
+        isValidUser(request.resource.data, userId);
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+
+      // 2. users/{userId}/memberships/{communityId}
+      match /memberships/{communityId} {
+        allow read: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+          isValidUserMembership(request.resource.data, communityId) && (
+            isCommunityAdmin(communityId) ||
+            (request.auth.uid == userId &&
+             request.resource.data.role in ['owner', 'member'] &&
+             (request.resource.data.role != 'owner' ||
+              getAfter(/databases/$(database)/documents/societies/$(communityId)).data.ownerId == request.auth.uid))
+          );
+        allow update: if isSignedIn() &&
+          isValidUserMembership(request.resource.data, communityId) &&
+          areImmutableFieldsUnchanged(['communityId', 'joinedAt']) && (
+            isCommunityAdmin(communityId) ||
+            (request.auth.uid == userId &&
+             request.resource.data.role == resource.data.role &&
+             request.resource.data.membershipStatus in [resource.data.membershipStatus, 'removed'])
+          );
+        allow delete: if isSignedIn() &&
+          (request.auth.uid == userId || isCommunityAdmin(communityId));
+      }
+    }
+
+    // =========================================================================
+    // 3. usernames/{normalizedUsername}
+    // =========================================================================
+
+    match /usernames/{normalizedUsername} {
+      // Exact-key lookup for username login & availability check; list disabled to prevent enumeration.
+      allow get: if true;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        normalizedUsername.size() >= 3 &&
+        normalizedUsername.size() <= 30 &&
+        !exists(/databases/$(database)/documents/usernames/$(normalizedUsername)) &&
+        request.resource.data.userId == request.auth.uid &&
+        isValidUsernameDoc(request.resource.data);
+      allow update: if false;
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    // =========================================================================
+    // 4. societies/{communityId}
+    // =========================================================================
+
+    match /societies/{communityId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.memberCount in [0, 1] &&
+        isValidSociety(request.resource.data);
+      allow update: if isValidSociety(request.resource.data) &&
+        areImmutableFieldsUnchanged(['createdAt']) && (
+          (isCommunityAdmin(communityId) &&
+           (isCommunityOwner(communityId) ||
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerId', 'status', 'code']))) ||
+          (isSignedIn() &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount', 'updatedAt']) &&
+           request.resource.data.diff(resource.data).affectedKeys().hasAny(['memberCount']) &&
+           (request.resource.data.memberCount == resource.data.memberCount + 1 ||
+            request.resource.data.memberCount == resource.data.memberCount - 1))
+        );
+      allow delete: if false;
+
+      // 5. societies/{communityId}/members/{userId}
+      match /members/{userId} {
+        allow get: if isOwner(userId) || isActiveMember(communityId);
+        allow list: if isActiveMember(communityId);
+        allow create: if isSignedIn() &&
+          isValidSocietyMember(request.resource.data, userId) && (
+            (request.auth.uid == userId &&
+             request.resource.data.role in ['owner', 'member'] &&
+             (request.resource.data.role != 'owner' ||
+              getAfter(/databases/$(database)/documents/societies/$(communityId)).data.ownerId == request.auth.uid)) ||
+            isCommunityAdmin(communityId)
+          );
+        allow update: if isCommunityAdmin(communityId) &&
+          isValidSocietyMember(request.resource.data, userId) &&
+          areImmutableFieldsUnchanged(['userId', 'joinedAt']) &&
+          (isCommunityOwner(communityId) ||
+           (resource.data.role != 'owner' && request.resource.data.role != 'owner'));
+        allow delete: if false;
+      }
+
+      // 6. societies/{communityId}/joinRequests/{requestId}
+      match /joinRequests/{requestId} {
+        allow read: if isSignedIn() &&
+          (resource.data.userId == request.auth.uid ||
+           isCommunityAdmin(communityId));
+        allow create: if isSignedIn() &&
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.status == 'pending' &&
+          isValidJoinRequest(request.resource.data);
+        allow update: if isValidJoinRequest(request.resource.data) &&
+          areImmutableFieldsUnchanged(['userId', 'requestedAt']) && (
+            (isSignedIn() &&
+             resource.data.userId == request.auth.uid &&
+             resource.data.status == 'pending' &&
+             request.resource.data.status == 'cancelled' &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])) ||
+            isCommunityAdmin(communityId)
+          );
+        allow delete: if false;
+      }
+
+      // 7. societies/{communityId}/invitations/{invitationId}
+      match /invitations/{invitationId} {
+        allow read: if isSignedIn();
+        allow create: if isCommunityAdmin(communityId) &&
+          request.resource.data.createdBy == request.auth.uid &&
+          request.resource.data.currentUses == 0 &&
+          isValidInvitation(request.resource.data, communityId, invitationId);
+        allow update: if isValidInvitation(request.resource.data, communityId, invitationId) &&
+          areImmutableFieldsUnchanged([
+            'invitationId', 'communityId', 'invitationType',
+            'targetGroupId', 'createdBy'
+          ]) && (
+            isCommunityAdmin(communityId) ||
+            (isSignedIn() &&
+             resource.data.status == 'active' &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['currentUses']) &&
+             request.resource.data.currentUses == resource.data.currentUses + 1)
+          );
+        allow delete: if false;
+      }
+
+      // 8. societies/{communityId}/groups/{groupId}
+      match /groups/{groupId} {
+        allow read: if isSignedIn() &&
+          (resource.data.visibility == 'publicCommunity' ||
+           isActiveMember(communityId));
+        allow create: if (isCommunityStaff(communityId) ||
+           (isActiveMember(communityId) &&
+            societyAllowsMemberGroups(communityId))) &&
+          request.resource.data.createdBy == request.auth.uid &&
+          request.resource.data.memberCount in [0, 1] &&
+          isValidGroup(request.resource.data);
+        allow update: if (isCommunityAdmin(communityId) ||
+           (isActiveMember(communityId) &&
+            resource.data.organizerId == request.auth.uid)) &&
+          areImmutableFieldsUnchanged(['createdBy', 'createdAt', 'memberCount']) &&
+          isValidGroup(request.resource.data);
+        allow delete: if false;
+
+        // 9. societies/{communityId}/groups/{groupId}/members/{userId}
+        match /members/{userId} {
+          allow read: if isActiveMember(communityId);
+          allow create: if isValidGroupMember(request.resource.data, userId) && (
+            isCommunityAdmin(communityId) ||
+            (isActiveMember(communityId) &&
+             (isGroupOrganizer(communityId, groupId) ||
+              isGroupOrganizerAfter(communityId, groupId))) ||
+            (isOwner(userId) &&
+             isActiveMember(communityId) &&
+             request.resource.data.role == 'member' &&
+             exists(/databases/$(database)/documents/societies/$(communityId)/groups/$(groupId)) &&
+             get(/databases/$(database)/documents/societies/$(communityId)/groups/$(groupId)).data.status == 'active' &&
+             (
+               (get(/databases/$(database)/documents/societies/$(communityId)/groups/$(groupId)).data.approvalMode == 'openJoin' &&
+                request.resource.data.status == 'active') ||
+               (get(/databases/$(database)/documents/societies/$(communityId)/groups/$(groupId)).data.approvalMode == 'adminApproval' &&
+                request.resource.data.status == 'pending')
+             ))
+          );
+          allow update: if isValidGroupMember(request.resource.data, userId) &&
+            areImmutableFieldsUnchanged(['userId', 'joinedAt']) && (
+              isCommunityAdmin(communityId) ||
+              (isActiveMember(communityId) &&
+               isGroupOrganizer(communityId, groupId)) ||
+              (isOwner(userId) &&
+               isActiveMember(communityId) &&
+               request.resource.data.status == 'removed' &&
+               request.resource.data.role == resource.data.role &&
+               request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']))
+            );
+          allow delete: if isCommunityAdmin(communityId) ||
+            (isActiveMember(communityId) &&
+             isGroupOrganizer(communityId, groupId)) ||
+            (isOwner(userId) && isActiveMember(communityId));
+        }
+      }
+
+      // 10. societies/{communityId}/matches/{matchId}
+      match /matches/{matchId} {
+        allow read: if isActiveMember(communityId);
+        allow create: if isValidMatch(request.resource.data) && (
+          isCommunityStaff(communityId) ||
+          (isActiveMember(communityId) &&
+           isGroupOrganizer(communityId, request.resource.data.groupId))
+        );
+        allow update: if isValidMatch(request.resource.data) &&
+          areImmutableFieldsUnchanged(['createdAt', 'groupId']) && (
+            isCommunityStaff(communityId) ||
+            (isActiveMember(communityId) &&
+             isGroupOrganizer(communityId, resource.data.groupId)) ||
+            (isActiveMember(communityId) &&
+             resource.data.organizerId == request.auth.uid) ||
+            (isActiveMember(communityId) &&
+             resource.data.status in ['scheduled', 'registrationOpen'] &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participants', 'substitutes']) &&
+             request.resource.data.participants.size() <= resource.data.participantLimit)
+          );
+        allow delete: if false;
+      }
+
+      // 11. societies/{communityId}/purchases/{purchaseId}
+      match /purchases/{purchaseId} {
+        allow read: if isActiveMember(communityId);
+        allow create: if isActiveMember(communityId) &&
+          request.resource.data.createdBy == request.auth.uid &&
+          request.resource.data.collectedAmount == 0 &&
+          isValidPurchase(request.resource.data);
+        allow update: if isValidPurchase(request.resource.data) &&
+          areImmutableFieldsUnchanged([
+            'createdBy', 'createdAt', 'targetAmount', 'contributionMode', 'groupId'
+          ]) && (
+            isCommunityStaff(communityId) ||
+            (isActiveMember(communityId) &&
+             resource.data.createdBy == request.auth.uid) ||
+            (isActiveMember(communityId) &&
+             !(resource.data.status in ['closed', 'cancelled']) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participants']))
+          );
+        allow delete: if false;
+
+        // 11a. societies/{communityId}/purchases/{purchaseId}/participants/{userId}
+        match /participants/{userId} {
+          allow read: if isActiveMember(communityId);
+          allow create: if isValidPurchaseParticipant(request.resource.data, userId) && (
+            (isOwner(userId) && isActiveMember(communityId)) ||
+            isCommunityStaff(communityId) ||
+            (isActiveMember(communityId) &&
+             isPurchaseCreator(communityId, purchaseId))
+          );
+          allow update: if isValidPurchaseParticipant(request.resource.data, userId) &&
+            areImmutableFieldsUnchanged(['userId']) && (
+              (isOwner(userId) && isActiveMember(communityId)) ||
+              isCommunityStaff(communityId) ||
+              (isActiveMember(communityId) &&
+               isPurchaseCreator(communityId, purchaseId))
+            );
+          allow delete: if false;
+        }
+
+        // 11b. societies/{communityId}/purchases/{purchaseId}/quotations/{quotationId}
+        match /quotations/{quotationId} {
+          allow read: if isActiveMember(communityId);
+          allow create: if isValidPurchaseQuotation(request.resource.data) &&
+            request.resource.data.createdBy == request.auth.uid && (
+              isCommunityStaff(communityId) ||
+              (isActiveMember(communityId) &&
+               isPurchaseCreator(communityId, purchaseId))
+            );
+          allow update: if isValidPurchaseQuotation(request.resource.data) &&
+            areImmutableFieldsUnchanged(['createdBy', 'createdAt']) && (
+              isCommunityStaff(communityId) ||
+              (isActiveMember(communityId) &&
+               isPurchaseCreator(communityId, purchaseId))
+            );
+          allow delete: if false;
+        }
+
+        // 12. societies/{communityId}/purchases/{purchaseId}/contributions/{userId}
+        match /contributions/{userId} {
+          allow read: if isActiveMember(communityId);
+          allow create: if isValidContribution(request.resource.data, userId) && (
+            isCommunityStaff(communityId) ||
+            (isActiveMember(communityId) &&
+             isPurchaseCreator(communityId, purchaseId))
+          );
+          allow update: if isValidContribution(request.resource.data, userId) &&
+            areImmutableFieldsUnchanged(['userId']) && (
+              isCommunityStaff(communityId) ||
+              (isActiveMember(communityId) &&
+               isPurchaseCreator(communityId, purchaseId))
+            );
+          allow delete: if false;
+        }
+      }
+
+      // 13. societies/{communityId}/equipment/{equipmentId}
+      match /equipment/{equipmentId} {
+        allow read: if isActiveMember(communityId);
+        allow create: if isCommunityStaff(communityId) &&
+          request.resource.data.createdBy == request.auth.uid &&
+          isValidEquipment(request.resource.data);
+        allow update: if isValidEquipment(request.resource.data) &&
+          areImmutableFieldsUnchanged(['createdBy']) && (
+            isCommunityStaff(communityId) ||
+            (isActiveMember(communityId) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['availableQuantity', 'status']))
+          );
+        allow delete: if false;
+
+        // 14. societies/{communityId}/equipment/{equipmentId}/transactions/{transactionId}
+        match /transactions/{transactionId} {
+          allow read: if isActiveMember(communityId);
+          allow create: if isActiveMember(communityId) &&
+            request.resource.data.userId == request.auth.uid &&
+            isValidEquipmentTransaction(request.resource.data);
+          allow update: if isValidEquipmentTransaction(request.resource.data) &&
+            areImmutableFieldsUnchanged(['userId', 'transactionType', 'quantity', 'reservedFrom', 'createdAt']) && (
+              isCommunityStaff(communityId) ||
+              (isActiveMember(communityId) &&
+               resource.data.userId == request.auth.uid)
+            );
+          allow delete: if false;
+        }
+      }
+    }
+
+    // =========================================================================
+    // Default Deny Fallback
+    // =========================================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

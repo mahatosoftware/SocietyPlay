@@ -1,0 +1,48 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isActiveMember(communityId) {
+      return isSignedIn()
+        && firestore.exists(/databases/(default)/documents/societies/$(communityId)/members/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/societies/$(communityId)/members/$(request.auth.uid)).data.membershipStatus == 'active';
+    }
+
+    function isCommunityAdmin(communityId) {
+      return isActiveMember(communityId)
+        && firestore.get(/databases/(default)/documents/societies/$(communityId)/members/$(request.auth.uid)).data.role in ['owner', 'admin'];
+    }
+
+    function isValidImage() {
+      return request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // User profile pictures: user can read any authenticated profile pic, write only their own
+    match /users/{userId}/profile/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == userId && isValidImage();
+    }
+
+    // Society logos: readable by authenticated users (for discovery), writable by society owner/admin
+    match /societies/{communityId}/logo/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isCommunityAdmin(communityId) && isValidImage();
+    }
+
+    // Purchase receipts: readable and uploadable only by active members of that society
+    match /societies/{communityId}/receipts/{purchaseId}/{fileName} {
+      allow read: if isActiveMember(communityId);
+      allow write: if isActiveMember(communityId) && isValidImage();
+    }
+
+    // Deny everything else by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
