@@ -18,6 +18,8 @@ class MatchListScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final matchesAsync = ref.watch(matchesProvider);
     final role = ref.watch(currentCommunityRoleProvider);
+    final playGroups = ref.watch(playGroupsProvider).valueOrNull ?? const [];
+    final groupNames = {for (final g in playGroups) g.groupId: g.groupName};
     final canCreate = RolePermissions.canOrganizeMatch(role);
 
     return Scaffold(
@@ -54,11 +56,15 @@ class MatchListScreen extends ConsumerWidget {
             );
           }
           return ListView.separated(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
             itemCount: list.length,
             separatorBuilder: (_, _) => const SizedBox(height: 10),
             itemBuilder: (ctx, i) {
               final m = list[i];
+              final isOpenToAll = m.groupId.isEmpty || m.groupId == 'general';
+              final scopeText = isOpenToAll
+                  ? 'Open to All'
+                  : 'Play Group: ${groupNames[m.groupId] ?? 'Group'}';
               return Card(
                 child: ListTile(
                   leading: CircleAvatar(
@@ -70,8 +76,8 @@ class MatchListScreen extends ConsumerWidget {
                   ),
                   title: Text(m.matchName),
                   subtitle: Text(
-                    '${m.sportType} • ${DateFormat('dd MMM').format(m.scheduledDate)} ${m.startTime}\n'
-                    '${m.location} • ${m.participants.length}/${m.participantLimit} players',
+                    '${m.sportType} • $scopeText\n'
+                    '${DateFormat('dd MMM').format(m.scheduledDate)} ${m.startTime} • ${m.location} • ${m.participants.length}/${m.participantLimit} players',
                   ),
                   isThreeLine: true,
                   trailing: StatusChip(
@@ -108,8 +114,15 @@ class _CreateMatchScreenState extends ConsumerState<CreateMatchScreen> {
   final _endCtrl = TextEditingController(text: '09:00 AM');
   final _limitCtrl = TextEditingController(text: '14');
   String _sportType = AppConstants.sportTypes.first;
+  late String _selectedGroupId;
   DateTime _date = DateTime.now().add(const Duration(days: 1));
   bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedGroupId = widget.initialGroupId ?? 'general';
+  }
 
   @override
   void dispose() {
@@ -131,7 +144,7 @@ class _CreateMatchScreenState extends ConsumerState<CreateMatchScreen> {
     try {
       await ref.read(sportsRepositoryProvider).createMatch(
             communityId: communityId,
-            groupId: widget.initialGroupId ?? 'general',
+            groupId: _selectedGroupId,
             matchName: _nameCtrl.text,
             sportType: _sportType,
             location: _locationCtrl.text,
@@ -154,6 +167,11 @@ class _CreateMatchScreenState extends ConsumerState<CreateMatchScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final playGroups = ref.watch(playGroupsProvider).valueOrNull ?? const [];
+    final myGroupIds = ref.watch(myActivePlayGroupIdsProvider);
+    final eligibleGroups =
+        playGroups.where((g) => myGroupIds.contains(g.groupId)).toList();
+
     return Scaffold(
       appBar: AppBar(title: const Text('Schedule Match')),
       body: SingleChildScrollView(
@@ -162,6 +180,31 @@ class _CreateMatchScreenState extends ConsumerState<CreateMatchScreen> {
           key: _formKey,
           child: Column(
             children: [
+              DropdownButtonFormField<String>(
+                initialValue: eligibleGroups
+                        .any((g) => g.groupId == _selectedGroupId)
+                    ? _selectedGroupId
+                    : 'general',
+                decoration: const InputDecoration(
+                  labelText: 'Open To (All or Play Group)',
+                ),
+                items: [
+                  const DropdownMenuItem(
+                    value: 'general',
+                    child: Text('Open to All (Entire Community)'),
+                  ),
+                  ...eligibleGroups.map(
+                    (g) => DropdownMenuItem(
+                      value: g.groupId,
+                      child: Text('Play Group: ${g.groupName}'),
+                    ),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _selectedGroupId = v);
+                },
+              ),
+              const SizedBox(height: 14),
               TextFormField(
                 controller: _nameCtrl,
                 decoration: const InputDecoration(
@@ -274,6 +317,28 @@ class MatchDetailsScreen extends ConsumerWidget {
             );
           }
 
+          final isOpenToAll =
+              match.groupId.isEmpty || match.groupId == 'general';
+          final playGroups =
+              ref.watch(playGroupsProvider).valueOrNull ?? const [];
+          final groupMatch = isOpenToAll
+              ? null
+              : playGroups
+                  .where((g) => g.groupId == match.groupId)
+                  .firstOrNull;
+          final myGroupIds = ref.watch(myActivePlayGroupIdsProvider);
+          if (!isOpenToAll && !myGroupIds.contains(match.groupId)) {
+            return EmptyStateWidget(
+              icon: Icons.lock_outline,
+              title: 'Access Restricted',
+              subtitle: groupMatch != null
+                  ? 'Only active members of "${groupMatch.groupName}" can view or join this match.'
+                  : 'Only active members of the associated Play Group can view or join this match.',
+              actionLabel: 'Browse Play Groups',
+              onAction: () => context.go('/groups'),
+            );
+          }
+
           final isJoined = uid != null && match.participants.contains(uid);
           final isSub = uid != null && match.substitutes.contains(uid);
           final canManage = match.organizerId == uid ||
@@ -291,6 +356,21 @@ class MatchDetailsScreen extends ConsumerWidget {
                       Text(match.matchName,
                           style: Theme.of(context).textTheme.headlineSmall),
                       const SizedBox(height: 8),
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        avatar: Icon(
+                          isOpenToAll
+                              ? Icons.public_outlined
+                              : Icons.groups_2_outlined,
+                          size: 16,
+                        ),
+                        label: Text(
+                          isOpenToAll
+                              ? 'Open to All'
+                              : 'Play Group: ${groupMatch?.groupName ?? 'Group'}',
+                        ),
+                      ),
+                      const SizedBox(height: 6),
                       Text('Sport: ${match.sportType}'),
                       Text('Location: ${match.location}'),
                       Text(

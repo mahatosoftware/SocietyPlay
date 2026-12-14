@@ -153,13 +153,23 @@ class SportsRepository {
   }
 
   // Matches
-  Stream<List<MatchEvent>> watchMatches(String communityId) {
+  Stream<List<MatchEvent>> watchMatches(
+    String communityId, {
+    List<String> allowedGroupIds = const ['', 'general'],
+  }) {
+    final ids = allowedGroupIds.isEmpty
+        ? const ['', 'general']
+        : allowedGroupIds.take(30).toList();
     return _matchesRef(communityId)
-        .orderBy('scheduledDate', descending: false)
+        .where('groupId', whereIn: ids)
         .snapshots()
-        .map((snap) => snap.docs
-            .map((d) => MatchEvent.fromFirestore(d, communityId))
-            .toList());
+        .map((snap) {
+      final list = snap.docs
+          .map((d) => MatchEvent.fromFirestore(d, communityId))
+          .toList();
+      list.sort((a, b) => a.scheduledDate.compareTo(b.scheduledDate));
+      return list;
+    });
   }
 
   Stream<MatchEvent?> watchMatch(String communityId, String matchId) {

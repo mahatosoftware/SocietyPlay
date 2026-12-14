@@ -120,13 +120,37 @@ final playGroupsProvider = StreamProvider<List<PlayGroup>>((ref) {
 final matchesProvider = StreamProvider<List<MatchEvent>>((ref) {
   final id = ref.watch(activeCommunityIdProvider);
   if (id == null) return Stream.value(const []);
-  return ref.watch(sportsRepositoryProvider).watchMatches(id);
+  final groupIds = ref.watch(myActivePlayGroupIdsProvider);
+  return ref
+      .watch(sportsRepositoryProvider)
+      .watchMatches(id, allowedGroupIds: ['', 'general', ...groupIds]);
+});
+
+final myActivePlayGroupIdsProvider = Provider<List<String>>((ref) {
+  final id = ref.watch(activeCommunityIdProvider);
+  final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+  final groups = ref.watch(playGroupsProvider).valueOrNull ?? const [];
+  if (id == null || uid == null || groups.isEmpty) return const [];
+
+  final activeIds = <String>[];
+  for (final g in groups) {
+    final members =
+        ref.watch(groupMembersProvider((communityId: id, itemId: g.groupId))).valueOrNull ??
+            const [];
+    if (members.any((m) => m.userId == uid && m.status == 'active')) {
+      activeIds.add(g.groupId);
+    }
+  }
+  return activeIds;
 });
 
 final purchasesProvider = StreamProvider<List<GroupPurchase>>((ref) {
   final id = ref.watch(activeCommunityIdProvider);
   if (id == null) return Stream.value(const []);
-  return ref.watch(poolingEquipmentRepositoryProvider).watchPurchases(id);
+  final groupIds = ref.watch(myActivePlayGroupIdsProvider);
+  return ref
+      .watch(poolingEquipmentRepositoryProvider)
+      .watchPurchases(id, allowedGroupIds: ['', ...groupIds]);
 });
 
 final equipmentListProvider = StreamProvider<List<EquipmentItem>>((ref) {

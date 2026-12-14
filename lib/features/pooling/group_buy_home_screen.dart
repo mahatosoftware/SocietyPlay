@@ -59,6 +59,8 @@ class _PurchaseListScreenState extends ConsumerState<PurchaseListScreen> {
     final role = ref.watch(currentCommunityRoleProvider);
     final uid = ref.watch(authStateProvider).valueOrNull?.uid;
     final purchasesAsync = ref.watch(purchasesProvider);
+    final playGroups = ref.watch(playGroupsProvider).valueOrNull ?? const [];
+    final groupNames = {for (final g in playGroups) g.groupId: g.groupName};
     final canCreate = community != null &&
         RolePermissions.canCreatePurchase(
           role,
@@ -107,7 +109,7 @@ class _PurchaseListScreenState extends ConsumerState<PurchaseListScreen> {
             if (_tab == 'mine' && c.createdBy != uid && !c.participants.contains(uid)) {
               return false;
             }
-            if (_category != null && c.groupId != _category!.id) return false;
+            if (_category != null && c.category != _category!.id) return false;
             if (q.isNotEmpty) {
               return c.title.toLowerCase().contains(q) ||
                   c.description.toLowerCase().contains(q) ||
@@ -201,6 +203,9 @@ class _PurchaseListScreenState extends ConsumerState<PurchaseListScreen> {
                     padding: const EdgeInsets.only(bottom: 12),
                     child: _GroupBuyCard(
                       campaign: c,
+                      scopeLabel: c.groupId.isEmpty
+                          ? 'Entire Community'
+                          : 'Play Group: ${groupNames[c.groupId] ?? 'Group'}',
                       isJoined: uid != null && c.participants.contains(uid),
                       onTap: () => context.push('/pooling/${c.purchaseId}'),
                     ),
@@ -217,17 +222,19 @@ class _PurchaseListScreenState extends ConsumerState<PurchaseListScreen> {
 class _GroupBuyCard extends StatelessWidget {
   const _GroupBuyCard({
     required this.campaign,
+    required this.scopeLabel,
     required this.isJoined,
     required this.onTap,
   });
 
   final GroupPurchase campaign;
+  final String scopeLabel;
   final bool isJoined;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final cat = GroupBuyCategory.fromId(campaign.groupId);
+    final cat = GroupBuyCategory.fromId(campaign.category);
     final pending =
         (campaign.targetAmount - campaign.collectedAmount).clamp(0.0, 1e9);
 
@@ -285,6 +292,10 @@ class _GroupBuyCard extends StatelessWidget {
                 children: [
                   Chip(
                     visualDensity: VisualDensity.compact,
+                    label: Text(scopeLabel),
+                  ),
+                  Chip(
+                    visualDensity: VisualDensity.compact,
                     label: Text('${campaign.participants.length} joined'),
                   ),
                   Chip(
@@ -339,18 +350,21 @@ class _GroupBuyCard extends StatelessWidget {
 
 Future<void> _showCreateGroupBuySheet(
   BuildContext context,
-  WidgetRef ref,
-) async {
+  WidgetRef ref, {
+  String? initialGroupId,
+}) async {
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (ctx) => const _CreateGroupBuySheet(),
+    builder: (ctx) => _CreateGroupBuySheet(initialGroupId: initialGroupId),
   );
 }
 
 class _CreateGroupBuySheet extends ConsumerStatefulWidget {
-  const _CreateGroupBuySheet();
+  const _CreateGroupBuySheet({this.initialGroupId});
+
+  final String? initialGroupId;
 
   @override
   ConsumerState<_CreateGroupBuySheet> createState() =>
@@ -363,9 +377,16 @@ class _CreateGroupBuySheetState extends ConsumerState<_CreateGroupBuySheet> {
   final _descCtrl = TextEditingController();
   final _amountCtrl = TextEditingController();
   GroupBuyCategory _category = GroupBuyCategory.cricket;
+  late String _selectedGroupId; // '' = Entire Community
   String _mode = 'equalSplit';
   DateTime _deadline = DateTime.now().add(const Duration(days: 7));
   bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedGroupId = widget.initialGroupId ?? '';
+  }
 
   @override
   void dispose() {
@@ -385,7 +406,8 @@ class _CreateGroupBuySheetState extends ConsumerState<_CreateGroupBuySheet> {
     try {
       await ref.read(poolingEquipmentRepositoryProvider).createPurchase(
             communityId: communityId,
-            groupId: _category.id,
+            groupId: _selectedGroupId,
+            category: _category.id,
             title: _titleCtrl.text,
             description: _descCtrl.text,
             createdBy: uid,
@@ -406,6 +428,11 @@ class _CreateGroupBuySheetState extends ConsumerState<_CreateGroupBuySheet> {
 
   @override
   Widget build(BuildContext context) {
+    final playGroups = ref.watch(playGroupsProvider).valueOrNull ?? const [];
+    final myGroupIds = ref.watch(myActivePlayGroupIdsProvider);
+    final eligibleGroups =
+        playGroups.where((g) => myGroupIds.contains(g.groupId)).toList();
+
     return Padding(
       padding: EdgeInsets.fromLTRB(
         20,
@@ -425,6 +452,31 @@ class _CreateGroupBuySheetState extends ConsumerState<_CreateGroupBuySheet> {
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                initialValue:
+                    eligibleGroups.any((g) => g.groupId == _selectedGroupId)
+                        ? _selectedGroupId
+                        : '',
+                decoration: const InputDecoration(
+                  labelText: 'Restrict To (Community or Play Group)',
+                ),
+                items: [
+                  const DropdownMenuItem(
+                    value: '',
+                    child: Text('Entire Community'),
+                  ),
+                  ...eligibleGroups.map(
+                    (g) => DropdownMenuItem(
+                      value: g.groupId,
+                      child: Text('Play Group: ${g.groupName}'),
+                    ),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _selectedGroupId = v);
+                },
+              ),
+              const SizedBox(height: 12),
               DropdownButtonFormField<GroupBuyCategory>(
                 initialValue: _category,
                 decoration: const InputDecoration(labelText: 'Category'),
@@ -512,13 +564,17 @@ class _CreateGroupBuySheetState extends ConsumerState<_CreateGroupBuySheet> {
 }
 
 class CreateGroupPurchaseScreen extends ConsumerWidget {
-  const CreateGroupPurchaseScreen({super.key});
+  const CreateGroupPurchaseScreen({super.key, this.initialGroupId});
+
+  final String? initialGroupId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
       appBar: AppBar(title: const Text('Start a Group Buy')),
-      body: const SingleChildScrollView(child: _CreateGroupBuySheet()),
+      body: SingleChildScrollView(
+        child: _CreateGroupBuySheet(initialGroupId: initialGroupId),
+      ),
     );
   }
 }

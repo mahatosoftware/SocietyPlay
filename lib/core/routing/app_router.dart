@@ -223,7 +223,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       // Pooling
       GoRoute(
           path: '/pooling/create',
-          builder: (_, _) => _navSafe(const CreateGroupPurchaseScreen())),
+          builder: (_, state) => _navSafe(
+                CreateGroupPurchaseScreen(
+                  initialGroupId: state.uri.queryParameters['groupId'],
+                ),
+              )),
       GoRoute(
         path: '/pooling/:purchaseId',
         builder: (_, state) => _navSafe(

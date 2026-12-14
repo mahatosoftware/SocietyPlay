@@ -70,7 +70,7 @@ rules_version = '2';
 //             attendance, status, createdAt
 //
 // 11. Collection: societies/{communityId}/purchases/{purchaseId}
-//     Fields: groupId, title, description, createdBy, targetAmount, collectedAmount,
+//     Fields: groupId, category, title, description, createdBy, targetAmount, collectedAmount,
 //             contributionMode, deadline, status, participants, receiptUrls,
 //             selectedQuotationId, selectedQuotationPrice,
 //             payeeUid, payeeName, payeePaymentDetails, createdAt
@@ -217,6 +217,62 @@ service cloud.firestore {
     function isGroupOrganizerAfter(communityId, groupId) {
       return isSignedIn() &&
         getAfter(/databases/$(database)/documents/societies/$(communityId)/groups/$(groupId)).data.organizerId == request.auth.uid;
+    }
+
+    function isActiveGroupMember(communityId, groupId) {
+      return isActiveMember(communityId) &&
+        exists(/databases/$(database)/documents/societies/$(communityId)/groups/$(groupId)) &&
+        get(/databases/$(database)/documents/societies/$(communityId)/groups/$(groupId)).data.status == 'active' &&
+        exists(/databases/$(database)/documents/societies/$(communityId)/groups/$(groupId)/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/societies/$(communityId)/groups/$(groupId)/members/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isLegacyPurchaseCategorySlug(groupId) {
+      return groupId in [
+        'cricket', 'football', 'badminton', 'basketball', 'indoor_games',
+        'fitness', 'jerseys', 'sports_gear', 'groceries', 'appliances',
+        'maintenance', 'events', 'other'
+      ];
+    }
+
+    function canAccessPurchaseData(communityId, purchaseData) {
+      return isActiveMember(communityId) &&
+        (!('groupId' in purchaseData) ||
+         purchaseData.groupId == null ||
+         purchaseData.groupId == '' ||
+         (purchaseData.groupId is string &&
+          isActiveGroupMember(communityId, purchaseData.groupId)));
+    }
+
+    // Legacy purchases may still store a category slug in resource.data.groupId;
+    // treat those existing documents as community-scoped on read/update/subcollection
+    // access, while keeping create and request.resource.data strictly group-scoped.
+    function canAccessExistingPurchaseData(communityId, purchaseData) {
+      return isActiveMember(communityId) &&
+        (!('groupId' in purchaseData) ||
+         purchaseData.groupId == null ||
+         purchaseData.groupId == '' ||
+         (purchaseData.groupId is string &&
+          (isLegacyPurchaseCategorySlug(purchaseData.groupId) ||
+           isActiveGroupMember(communityId, purchaseData.groupId))));
+    }
+
+    function canAccessPurchase(communityId, purchaseId) {
+      return exists(/databases/$(database)/documents/societies/$(communityId)/purchases/$(purchaseId)) &&
+        canAccessExistingPurchaseData(
+          communityId,
+          get(/databases/$(database)/documents/societies/$(communityId)/purchases/$(purchaseId)).data
+        );
+    }
+
+    function canAccessMatchData(communityId, matchData) {
+      return isActiveMember(communityId) &&
+        (!('groupId' in matchData) ||
+         matchData.groupId == null ||
+         matchData.groupId == '' ||
+         matchData.groupId == 'general' ||
+         (matchData.groupId is string &&
+          isActiveGroupMember(communityId, matchData.groupId)));
     }
 
     function isPurchaseCreator(communityId, purchaseId) {
@@ -452,7 +508,7 @@ service cloud.firestore {
           'organizerId', 'participantLimit', 'participants',
           'substitutes', 'status', 'createdAt'
         ]) &&
-        validStringLength('groupId', 1, 128) &&
+        isValidOptionalString('groupId', 0, 128) &&
         validStringLength('matchName', 1, 120) &&
         validStringLength('sportType', 1, 50) &&
         isValidOptionalString('location', 0, 200) &&
@@ -473,7 +529,7 @@ service cloud.firestore {
 
     function isValidPurchase(data) {
       return hasOnlyAllowedFields([
-          'groupId', 'title', 'description', 'createdBy', 'targetAmount',
+          'groupId', 'category', 'title', 'description', 'createdBy', 'targetAmount',
           'collectedAmount', 'contributionMode', 'deadline', 'status',
           'participants', 'receiptUrls', 'selectedQuotationId',
           'selectedQuotationPrice', 'payeeUid', 'payeeName',
@@ -484,6 +540,7 @@ service cloud.firestore {
           'contributionMode', 'status', 'participants', 'createdAt'
         ]) &&
         isValidOptionalString('groupId', 0, 128) &&
+        isValidOptionalString('category', 0, 60) &&
         validStringLength('title', 1, 150) &&
         isValidOptionalString('description', 0, 2000) &&
         validStringLength('createdBy', 1, 128) &&
@@ -838,16 +895,28 @@ service cloud.firestore {
 
       // 10. societies/{communityId}/matches/{matchId}
       match /matches/{matchId} {
-        allow read: if isActiveMember(communityId);
-        allow create: if isValidMatch(request.resource.data) && (
-          isCommunityStaff(communityId) ||
-          (isActiveMember(communityId) &&
-           isGroupOrganizer(communityId, request.resource.data.groupId))
-        );
-        allow update: if isValidMatch(request.resource.data) &&
+        allow read: if resource == null
+          ? isActiveMember(communityId)
+          : canAccessMatchData(communityId, resource.data);
+        allow create: if canAccessMatchData(communityId, request.resource.data) &&
+          isValidMatch(request.resource.data) && (
+            isCommunityStaff(communityId) ||
+            (isActiveMember(communityId) &&
+             request.resource.data.groupId is string &&
+             request.resource.data.groupId != '' &&
+             request.resource.data.groupId != 'general' &&
+             isGroupOrganizer(communityId, request.resource.data.groupId))
+          );
+        allow update: if canAccessMatchData(communityId, resource.data) &&
+          canAccessMatchData(communityId, request.resource.data) &&
+          isValidMatch(request.resource.data) &&
           areImmutableFieldsUnchanged(['createdAt', 'groupId']) && (
             isCommunityStaff(communityId) ||
             (isActiveMember(communityId) &&
+             'groupId' in resource.data &&
+             resource.data.groupId is string &&
+             resource.data.groupId != '' &&
+             resource.data.groupId != 'general' &&
              isGroupOrganizer(communityId, resource.data.groupId)) ||
             (isActiveMember(communityId) &&
              resource.data.organizerId == request.auth.uid) ||
@@ -861,12 +930,16 @@ service cloud.firestore {
 
       // 11. societies/{communityId}/purchases/{purchaseId}
       match /purchases/{purchaseId} {
-        allow read: if isActiveMember(communityId);
-        allow create: if isActiveMember(communityId) &&
+        allow read: if resource == null
+          ? isActiveMember(communityId)
+          : canAccessExistingPurchaseData(communityId, resource.data);
+        allow create: if canAccessPurchaseData(communityId, request.resource.data) &&
           request.resource.data.createdBy == request.auth.uid &&
           request.resource.data.collectedAmount == 0 &&
           isValidPurchase(request.resource.data);
-        allow update: if isValidPurchase(request.resource.data) &&
+        allow update: if canAccessExistingPurchaseData(communityId, resource.data) &&
+          canAccessPurchaseData(communityId, request.resource.data) &&
+          isValidPurchase(request.resource.data) &&
           areImmutableFieldsUnchanged(['createdBy', 'createdAt']) && (
             isCommunityStaff(communityId) ||
             (isActiveMember(communityId) &&
@@ -883,63 +956,59 @@ service cloud.firestore {
 
         // 11a. societies/{communityId}/purchases/{purchaseId}/participants/{userId}
         match /participants/{userId} {
-          allow read: if isActiveMember(communityId);
-          allow create: if isValidPurchaseParticipant(request.resource.data, userId) && (
-            (isOwner(userId) && isActiveMember(communityId)) ||
-            isCommunityStaff(communityId) ||
-            (isActiveMember(communityId) &&
-             isPurchaseCreator(communityId, purchaseId))
-          );
-          allow update: if isValidPurchaseParticipant(request.resource.data, userId) &&
-            areImmutableFieldsUnchanged(['userId']) && (
-              (isOwner(userId) && isActiveMember(communityId)) ||
+          allow read: if canAccessPurchase(communityId, purchaseId);
+          allow create: if canAccessPurchase(communityId, purchaseId) &&
+            isValidPurchaseParticipant(request.resource.data, userId) && (
+              isOwner(userId) ||
               isCommunityStaff(communityId) ||
-              (isActiveMember(communityId) &&
-               isPurchaseCreator(communityId, purchaseId))
+              isPurchaseCreator(communityId, purchaseId)
+            );
+          allow update: if canAccessPurchase(communityId, purchaseId) &&
+            isValidPurchaseParticipant(request.resource.data, userId) &&
+            areImmutableFieldsUnchanged(['userId']) && (
+              isOwner(userId) ||
+              isCommunityStaff(communityId) ||
+              isPurchaseCreator(communityId, purchaseId)
             );
           allow delete: if false;
         }
 
         // 11b. societies/{communityId}/purchases/{purchaseId}/quotations/{quotationId}
         match /quotations/{quotationId} {
-          allow read: if isActiveMember(communityId);
-          allow create: if isValidPurchaseQuotation(request.resource.data) &&
+          allow read: if canAccessPurchase(communityId, purchaseId);
+          allow create: if canAccessPurchase(communityId, purchaseId) &&
+            isValidPurchaseQuotation(request.resource.data) &&
             request.resource.data.createdBy == request.auth.uid && (
               isCommunityStaff(communityId) ||
-              (isActiveMember(communityId) &&
-               isPurchaseCreator(communityId, purchaseId))
+              isPurchaseCreator(communityId, purchaseId)
             );
-          allow update: if isValidPurchaseQuotation(request.resource.data) &&
+          allow update: if canAccessPurchase(communityId, purchaseId) &&
+            isValidPurchaseQuotation(request.resource.data) &&
             areImmutableFieldsUnchanged(['createdBy', 'createdAt']) && (
               isCommunityStaff(communityId) ||
-              (isActiveMember(communityId) &&
-               isPurchaseCreator(communityId, purchaseId))
+              isPurchaseCreator(communityId, purchaseId)
             );
           allow delete: if false;
         }
 
         // 12. societies/{communityId}/purchases/{purchaseId}/contributions/{userId}
         match /contributions/{userId} {
-          allow read: if isActiveMember(communityId);
-          allow create: if isValidContribution(request.resource.data, userId) && (
-            isCommunityStaff(communityId) ||
-            (isActiveMember(communityId) &&
-             isPurchaseCreator(communityId, purchaseId)) ||
-            (isActiveMember(communityId) &&
-             isPurchasePayee(communityId, purchaseId)) ||
-            (isOwner(userId) &&
-             isActiveMember(communityId) &&
-             request.resource.data.paymentStatus == 'pendingConfirmation')
-          );
-          allow update: if isValidContribution(request.resource.data, userId) &&
+          allow read: if canAccessPurchase(communityId, purchaseId);
+          allow create: if canAccessPurchase(communityId, purchaseId) &&
+            isValidContribution(request.resource.data, userId) && (
+              isCommunityStaff(communityId) ||
+              isPurchaseCreator(communityId, purchaseId) ||
+              isPurchasePayee(communityId, purchaseId) ||
+              (isOwner(userId) &&
+               request.resource.data.paymentStatus == 'pendingConfirmation')
+            );
+          allow update: if canAccessPurchase(communityId, purchaseId) &&
+            isValidContribution(request.resource.data, userId) &&
             areImmutableFieldsUnchanged(['userId']) && (
               isCommunityStaff(communityId) ||
-              (isActiveMember(communityId) &&
-               isPurchaseCreator(communityId, purchaseId)) ||
-              (isActiveMember(communityId) &&
-               isPurchasePayee(communityId, purchaseId)) ||
+              isPurchaseCreator(communityId, purchaseId) ||
+              isPurchasePayee(communityId, purchaseId) ||
               (isOwner(userId) &&
-               isActiveMember(communityId) &&
                request.resource.data.paymentStatus == 'pendingConfirmation')
             );
           allow delete: if false;

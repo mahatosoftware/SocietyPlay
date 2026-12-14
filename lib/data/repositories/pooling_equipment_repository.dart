@@ -29,13 +29,24 @@ class PoolingEquipmentRepository {
           .collection(AppConstants.equipmentSubcollection);
 
   // Group Purchases
-  Stream<List<GroupPurchase>> watchPurchases(String communityId) {
+  Stream<List<GroupPurchase>> watchPurchases(
+    String communityId, {
+    List<String> allowedGroupIds = const [''],
+  }) {
+    final ids = allowedGroupIds.isEmpty
+        ? const ['']
+        : allowedGroupIds.take(30).toList();
     return _purchasesRef(communityId)
-        .orderBy('createdAt', descending: true)
+        .where('groupId', whereIn: ids)
         .snapshots()
-        .map((snap) => snap.docs
-            .map((d) => GroupPurchase.fromFirestore(d, communityId))
-            .toList());
+        .map((snap) {
+      final list = snap.docs
+          .map((d) => GroupPurchase.fromFirestore(d, communityId))
+          .toList();
+      list.sort((a, b) =>
+          (b.createdAt ?? DateTime(0)).compareTo(a.createdAt ?? DateTime(0)));
+      return list;
+    });
   }
 
   Stream<GroupPurchase?> watchPurchase(String communityId, String purchaseId) {
@@ -58,6 +69,7 @@ class PoolingEquipmentRepository {
   Future<String> createPurchase({
     required String communityId,
     String groupId = '',
+    String category = 'sports_gear',
     required String title,
     required String description,
     required String createdBy,
@@ -74,6 +86,7 @@ class PoolingEquipmentRepository {
       }
       await ref.set({
         'groupId': groupId,
+        'category': category,
         'title': title.trim(),
         'description': description.trim(),
         'createdBy': createdBy,
@@ -326,6 +339,7 @@ class PoolingEquipmentRepository {
     required String communityId,
     required String purchaseId,
     required String groupId,
+    String category = 'sports_gear',
     required String title,
     required String description,
     required double targetAmount,
@@ -335,6 +349,7 @@ class PoolingEquipmentRepository {
     try {
       await _purchasesRef(communityId).doc(purchaseId).update({
         'groupId': groupId,
+        'category': category,
         'title': title.trim(),
         'description': description.trim(),
         'targetAmount': targetAmount,

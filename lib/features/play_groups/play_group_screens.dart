@@ -341,6 +341,20 @@ class PlayGroupDetailsScreen extends ConsumerWidget {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => context.push('/games/create?groupId=$groupId'),
               ),
+              if (myMember?.status == 'active') ...[
+                ListTile(
+                  leading: const Icon(Icons.savings_outlined),
+                  title: const Text('Start a Group Buy for this Group'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/pooling/create?groupId=$groupId'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.shopping_bag_outlined),
+                  title: const Text('View Group Buys'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.go('/pooling'),
+                ),
+              ],
             ],
           );
         },

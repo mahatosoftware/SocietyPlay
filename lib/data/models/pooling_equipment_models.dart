@@ -5,6 +5,7 @@ class GroupPurchase {
     required this.purchaseId,
     required this.communityId,
     required this.groupId,
+    this.category = 'sports_gear',
     required this.title,
     this.description = '',
     required this.createdBy,
@@ -20,11 +21,13 @@ class GroupPurchase {
     this.payeeUid,
     this.payeeName,
     this.payeePaymentDetails,
+    this.createdAt,
   });
 
   final String purchaseId;
   final String communityId;
   final String groupId;
+  final String category;
   final String title;
   final String description;
   final String createdBy;
@@ -40,6 +43,7 @@ class GroupPurchase {
   final String? payeeUid;
   final String? payeeName;
   final String? payeePaymentDetails;
+  final DateTime? createdAt;
 
   double get progress =>
       targetAmount > 0 ? (collectedAmount / targetAmount).clamp(0.0, 1.0) : 0.0;
@@ -53,6 +57,10 @@ class GroupPurchase {
       purchaseId: doc.id,
       communityId: communityId,
       groupId: data['groupId'] as String? ?? '',
+      category: data['category'] as String? ??
+          ((data['groupId'] as String? ?? '').isNotEmpty
+              ? data['groupId'] as String
+              : 'sports_gear'),
       title: data['title'] as String? ?? '',
       description: data['description'] as String? ?? '',
       createdBy: data['createdBy'] as String? ?? '',
@@ -69,6 +77,7 @@ class GroupPurchase {
       payeeUid: data['payeeUid'] as String?,
       payeeName: data['payeeName'] as String?,
       payeePaymentDetails: data['payeePaymentDetails'] as String?,
+      createdAt: (data['createdAt'] as Timestamp?)?.toDate(),
     );
   }
 }

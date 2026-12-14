@@ -137,7 +137,27 @@ class PurchaseDetailsScreen extends ConsumerWidget {
             );
           }
 
-          final cat = GroupBuyCategory.fromId(p.groupId);
+          final cat = GroupBuyCategory.fromId(p.category);
+          final playGroups =
+              ref.watch(playGroupsProvider).valueOrNull ?? const [];
+          final groupMatch = p.groupId.isEmpty
+              ? null
+              : playGroups.where((g) => g.groupId == p.groupId).firstOrNull;
+          final scopeLabel = p.groupId.isEmpty
+              ? 'Entire Community'
+              : 'Play Group: ${groupMatch?.groupName ?? 'Group'}';
+          final myGroupIds = ref.watch(myActivePlayGroupIdsProvider);
+          if (p.groupId.isNotEmpty && !myGroupIds.contains(p.groupId)) {
+            return EmptyStateWidget(
+              icon: Icons.lock_outline,
+              title: 'Access Restricted',
+              subtitle: groupMatch != null
+                  ? 'Only active members of "${groupMatch.groupName}" can view or participate in this Group Buy.'
+                  : 'Only active members of the associated Play Group can view or participate in this Group Buy.',
+              actionLabel: 'Browse Play Groups',
+              onAction: () => context.go('/groups'),
+            );
+          }
           final isOrganizer = RolePermissions.canConfirmContribution(
             role,
             isPurchaseCreator: p.createdBy == uid,
@@ -225,6 +245,17 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                         Text(p.description),
                       ],
                       const SizedBox(height: 8),
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        avatar: Icon(
+                          p.groupId.isEmpty
+                              ? Icons.apartment_outlined
+                              : Icons.groups_2_outlined,
+                          size: 16,
+                        ),
+                        label: Text(scopeLabel),
+                      ),
+                      const SizedBox(height: 6),
                       Text(
                         winningQuote != null
                             ? 'Selected Vendor: ₹${poolTotal.toStringAsFixed(0)} (${winningQuote.providerName}) • ${p.contributionMode}'
@@ -1035,7 +1066,12 @@ class PurchaseDetailsScreen extends ConsumerWidget {
     String communityId,
     GroupPurchase p,
   ) async {
-    var category = GroupBuyCategory.fromId(p.groupId);
+    var category = GroupBuyCategory.fromId(p.category);
+    var selectedGroupId = p.groupId;
+    final playGroups = ref.read(playGroupsProvider).valueOrNull ?? const [];
+    final myGroupIds = ref.read(myActivePlayGroupIdsProvider);
+    final eligibleGroups =
+        playGroups.where((g) => myGroupIds.contains(g.groupId)).toList();
     final titleCtrl = TextEditingController(text: p.title);
     final amountCtrl =
         TextEditingController(text: p.targetAmount.toStringAsFixed(0));
@@ -1066,6 +1102,31 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                   style: Theme.of(ctx).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 14),
+                DropdownButtonFormField<String>(
+                  initialValue: eligibleGroups
+                          .any((g) => g.groupId == selectedGroupId)
+                      ? selectedGroupId
+                      : '',
+                  decoration: const InputDecoration(
+                    labelText: 'Restrict To (Community or Play Group)',
+                  ),
+                  items: [
+                    const DropdownMenuItem(
+                      value: '',
+                      child: Text('Entire Community'),
+                    ),
+                    ...eligibleGroups.map(
+                      (g) => DropdownMenuItem(
+                        value: g.groupId,
+                        child: Text('Play Group: ${g.groupName}'),
+                      ),
+                    ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setSheetState(() => selectedGroupId = v);
+                  },
+                ),
+                const SizedBox(height: 12),
                 DropdownButtonFormField<GroupBuyCategory>(
                   initialValue: category,
                   decoration: const InputDecoration(labelText: 'Category'),
@@ -1164,7 +1225,8 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                                 .updatePurchase(
                                   communityId: communityId,
                                   purchaseId: p.purchaseId,
-                                  groupId: category.id,
+                                  groupId: selectedGroupId,
+                                  category: category.id,
                                   title: title,
                                   description: descCtrl.text,
                                   targetAmount: target,
