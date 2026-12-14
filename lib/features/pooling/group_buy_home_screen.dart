@@ -110,7 +110,8 @@ class _PurchaseListScreenState extends ConsumerState<PurchaseListScreen> {
             if (_category != null && c.groupId != _category!.id) return false;
             if (q.isNotEmpty) {
               return c.title.toLowerCase().contains(q) ||
-                  c.description.toLowerCase().contains(q);
+                  c.description.toLowerCase().contains(q) ||
+                  c.purchaseId.toLowerCase().contains(q);
             }
             return true;
           }).toList();
@@ -253,7 +254,7 @@ class _GroupBuyCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          cat.label,
+                          '${cat.label} • #${campaign.purchaseId}',
                           style: Theme.of(context).textTheme.labelSmall,
                         ),
                         Text(

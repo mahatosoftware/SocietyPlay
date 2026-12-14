@@ -210,7 +210,7 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                         children: [
                           Expanded(
                             child: Text(
-                              cat.label,
+                              '${cat.label} • #${p.purchaseId}',
                               style: Theme.of(context).textTheme.labelLarge,
                             ),
                           ),

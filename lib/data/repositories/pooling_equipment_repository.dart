@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:societyplay/core/constants/app_constants.dart';
@@ -43,6 +45,16 @@ class PoolingEquipmentRepository {
         );
   }
 
+  static const String _campaignAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+  String _generateCampaignId({int length = 8}) {
+    final rng = Random.secure();
+    return List.generate(
+      length,
+      (_) => _campaignAlphabet[rng.nextInt(_campaignAlphabet.length)],
+    ).join();
+  }
+
   Future<String> createPurchase({
     required String communityId,
     String groupId = '',
@@ -54,7 +66,12 @@ class PoolingEquipmentRepository {
     DateTime? deadline,
   }) async {
     try {
-      final ref = _purchasesRef(communityId).doc();
+      var ref = _purchasesRef(communityId).doc(_generateCampaignId());
+      for (var i = 0; i < 5; i++) {
+        final existing = await ref.get();
+        if (!existing.exists) break;
+        ref = _purchasesRef(communityId).doc(_generateCampaignId());
+      }
       await ref.set({
         'groupId': groupId,
         'title': title.trim(),
