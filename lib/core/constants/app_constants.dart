@@ -4,7 +4,27 @@ class AppConstants {
   static const String appName = 'SocietyPlay';
   static const String tagline = 'Your Society. Your Team. Your Game.';
   static const String packageId = 'in.mahato.societyplay';
+  static const String domain = 'societyplay.mahato.in';
+  static const String baseUrl = 'https://$domain';
   static const String defaultCountry = 'India';
+
+  static String inviteUrl({
+    required String communityId,
+    required String invitationId,
+  }) =>
+      '$baseUrl/invite?c=$communityId&i=$invitationId';
+
+  static bool isInviteUri(Uri? uri) {
+    if (uri == null) return false;
+    final hasParams =
+        uri.queryParameters['c'] != null && uri.queryParameters['i'] != null;
+    if (!hasParams) return false;
+    final isWebInvite = (uri.scheme == 'https' || uri.scheme == 'http') &&
+        uri.host == domain &&
+        uri.path == '/invite';
+    final isCustomSchemeInvite = uri.scheme == 'societyplay';
+    return isWebInvite || isCustomSchemeInvite;
+  }
 
   // Firestore Collections
   static const String usersCollection = 'users';

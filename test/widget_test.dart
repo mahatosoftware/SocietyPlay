@@ -85,4 +85,25 @@ void main() {
     expect(find.text('Banner'), findsOneWidget);
     expect(find.text('Matches'), findsOneWidget);
   });
+
+  test('AppConstants inviteUrl and isInviteUri use societyplay.mahato.in', () {
+    final url = AppConstants.inviteUrl(
+      communityId: 'comm_123',
+      invitationId: 'inv_456',
+    );
+    expect(url, 'https://societyplay.mahato.in/invite?c=comm_123&i=inv_456');
+    expect(AppConstants.isInviteUri(Uri.parse(url)), isTrue);
+    expect(
+      AppConstants.isInviteUri(
+        Uri.parse('societyplay://invite?c=comm_123&i=inv_456'),
+      ),
+      isTrue,
+    );
+    expect(
+      AppConstants.isInviteUri(
+        Uri.parse('https://example.com/invite?c=comm_123&i=inv_456'),
+      ),
+      isFalse,
+    );
+  });
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:societyplay/core/constants/app_constants.dart';
 import 'package:societyplay/core/errors/app_exception.dart';
 import 'package:societyplay/core/theme/app_theme.dart';
 import 'package:societyplay/core/widgets/app_widgets.dart';
@@ -338,11 +339,8 @@ class _QrScannerScreenState extends ConsumerState<QrScannerScreen> {
 
     try {
       final uri = Uri.tryParse(raw);
-      if (uri != null &&
-          uri.scheme == 'societyplay' &&
-          uri.queryParameters['c'] != null &&
-          uri.queryParameters['i'] != null) {
-        final communityId = uri.queryParameters['c']!;
+      if (AppConstants.isInviteUri(uri)) {
+        final communityId = uri!.queryParameters['c']!;
         final invitationId = uri.queryParameters['i']!;
         final res = await ref.read(societyRepositoryProvider).redeemInvitation(
               communityId: communityId,

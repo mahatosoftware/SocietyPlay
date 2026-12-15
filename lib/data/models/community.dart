@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:societyplay/core/constants/app_constants.dart';
 
 class CommunitySettings {
   const CommunitySettings({
@@ -246,8 +247,10 @@ class Invitation {
   final bool approvalRequired;
   final String status;
 
-  String get shareUri =>
-      'societyplay://invite?c=$communityId&i=$invitationId';
+  String get shareUri => AppConstants.inviteUrl(
+        communityId: communityId,
+        invitationId: invitationId,
+      );
 
   factory Invitation.fromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) {
     final data = doc.data() ?? {};

@@ -23,6 +23,13 @@ final routerProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final user = ref.read(authStateProvider).valueOrNull;
       final loc = state.matchedLocation;
+      final inviteC = state.uri.queryParameters['c'];
+      final inviteI = state.uri.queryParameters['i'];
+      final hasInviteParams =
+          inviteC != null && inviteC.isNotEmpty && inviteI != null && inviteI.isNotEmpty;
+      if (loc == '/' && hasInviteParams) {
+        return '/invite?c=${Uri.encodeComponent(inviteC)}&i=${Uri.encodeComponent(inviteI)}';
+      }
       const publicRoutes = {
         '/',
         '/welcome',
@@ -32,12 +39,29 @@ final routerProvider = Provider<GoRouter>((ref) {
         '/forgot-password',
       };
       if (user == null && !publicRoutes.contains(loc)) {
+        if (loc == '/invite') {
+          final c = state.uri.queryParameters['c'];
+          final i = state.uri.queryParameters['i'];
+          if (c != null && c.isNotEmpty && i != null && i.isNotEmpty) {
+            ref.read(pendingInviteProvider.notifier).state =
+                (communityId: c, invitationId: i);
+          }
+        }
         return '/welcome';
       }
       return null;
     },
     routes: [
       GoRoute(path: '/', builder: (_, _) => _navSafe(const SplashScreen())),
+      GoRoute(
+        path: '/invite',
+        builder: (_, state) => _navSafe(
+          InviteHandlerScreen(
+            communityId: state.uri.queryParameters['c'] ?? '',
+            invitationId: state.uri.queryParameters['i'] ?? '',
+          ),
+        ),
+      ),
       GoRoute(
           path: '/welcome', builder: (_, _) => _navSafe(const WelcomeScreen())),
       GoRoute(

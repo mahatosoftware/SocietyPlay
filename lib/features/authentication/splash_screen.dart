@@ -126,6 +126,15 @@ class SplashScreen extends ConsumerWidget {
     // Register FCM token silently
     ref.read(messagingServiceProvider).registerDeviceToken(user.uid).catchError((_) {});
 
+    final pendingInvite = ref.read(pendingInviteProvider);
+    if (pendingInvite != null) {
+      ref.read(pendingInviteProvider.notifier).state = null;
+      context.go(
+        '/invite?c=${Uri.encodeComponent(pendingInvite.communityId)}&i=${Uri.encodeComponent(pendingInvite.invitationId)}',
+      );
+      return;
+    }
+
     final activeId = ref.read(activeCommunityIdProvider);
     if (activeId != null) {
       context.go('/home');

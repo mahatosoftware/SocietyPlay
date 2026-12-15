@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:societyplay/core/errors/app_exception.dart';
 import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/models/community.dart';
 import 'package:societyplay/data/repositories/providers.dart';
@@ -158,6 +159,85 @@ class InvitationQrCodeScreen extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class InviteHandlerScreen extends ConsumerStatefulWidget {
+  const InviteHandlerScreen({
+    super.key,
+    required this.communityId,
+    required this.invitationId,
+  });
+
+  final String communityId;
+  final String invitationId;
+
+  @override
+  ConsumerState<InviteHandlerScreen> createState() =>
+      _InviteHandlerScreenState();
+}
+
+class _InviteHandlerScreenState extends ConsumerState<InviteHandlerScreen> {
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _redeem());
+  }
+
+  Future<void> _redeem() async {
+    if (widget.communityId.isEmpty || widget.invitationId.isEmpty) {
+      if (mounted) context.go('/discover');
+      return;
+    }
+    setState(() => _error = null);
+    try {
+      final res = await ref.read(societyRepositoryProvider).redeemInvitation(
+            communityId: widget.communityId,
+            invitationId: widget.invitationId,
+          );
+      if (!mounted) return;
+      final status = res['status'] as String?;
+      if (status == 'approved' || status == 'already_member') {
+        ref.read(selectedCommunityIdProvider.notifier).state =
+            widget.communityId;
+        context.go('/home');
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Invitation redeemed! Pending admin approval.'),
+          ),
+        );
+        context.go('/join/details/${widget.communityId}');
+      }
+    } on AppException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Joining Community')),
+      body: _error != null
+          ? ErrorStateWidget(
+              message: _error!,
+              onRetry: _redeem,
+            )
+          : const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 16),
+                  Text('Validating invitation link...'),
+                ],
+              ),
+            ),
     );
   }
 }

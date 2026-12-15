@@ -35,6 +35,9 @@ final poolingEquipmentRepositoryProvider = Provider<PoolingEquipmentRepository>(
 );
 
 // Auth & User State
+final pendingInviteProvider =
+    StateProvider<({String communityId, String invitationId})?>((ref) => null);
+
 final authStateProvider = StreamProvider<User?>(
   (ref) => ref.watch(authRepositoryProvider).authStateChanges(),
 );
