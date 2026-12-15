@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:societyplay/core/constants/role_permissions.dart';
 import 'package:societyplay/core/errors/app_exception.dart';
+import 'package:societyplay/core/theme/app_theme.dart';
 import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/models/pooling_equipment_models.dart';
 import 'package:societyplay/data/repositories/providers.dart';
@@ -236,7 +237,17 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                           ),
                           StatusChip(
                             label: p.status.toUpperCase(),
-                            color: isTerminal ? Colors.grey : Colors.green,
+                            color: isTerminal
+                                ? Theme.of(context).colorScheme.outline
+                                : context.palette.green,
+                            backgroundColor: isTerminal
+                                ? Theme.of(context)
+                                    .colorScheme
+                                    .surfaceContainerHigh
+                                : context.palette.greenPastel,
+                            textColor: isTerminal
+                                ? Theme.of(context).colorScheme.onSurfaceVariant
+                                : context.palette.greenText,
                           ),
                         ],
                       ),
@@ -307,8 +318,8 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                                       style: TextStyle(
                                         fontWeight: FontWeight.w600,
                                         color: shortfall == 0 && poolTotal > 0
-                                            ? Colors.green
-                                            : Colors.orange,
+                                            ? context.palette.greenText
+                                            : context.palette.orangeText,
                                       ),
                                     ),
                                   ],
@@ -525,9 +536,12 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                             Row(
                               children: [
                                 if (q.isSelected)
-                                  const StatusChip(
+                                  StatusChip(
                                     label: 'SELECTED',
-                                    color: Colors.green,
+                                    color: context.palette.green,
+                                    backgroundColor:
+                                        context.palette.greenPastel,
+                                    textColor: context.palette.greenText,
                                   ),
                                 const Spacer(),
                                 if (isOrganizer && !isTerminal && !q.isSelected)
@@ -720,9 +734,9 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                                         Theme.of(context).textTheme.bodySmall),
                                 Text(
                                   '₹${totalPaid.toStringAsFixed(0)}',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontWeight: FontWeight.bold,
-                                    color: Colors.green,
+                                    color: context.palette.greenText,
                                   ),
                                 ),
                               ],
@@ -738,8 +752,8 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     color: totalDue > 0
-                                        ? Colors.orange
-                                        : Colors.green,
+                                        ? context.palette.orangeText
+                                        : context.palette.greenText,
                                   ),
                                 ),
                               ],
@@ -802,12 +816,28 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                                         ? 'Due ₹${due.toStringAsFixed(0)}'
                                         : 'PAID')),
                             color: isCustomUnset
-                                ? Colors.grey
+                                ? Theme.of(context).colorScheme.outline
                                 : (isPendingConfirm
-                                    ? Colors.amber.shade800
+                                    ? context.palette.orange
                                     : (due == 0
-                                        ? Colors.green
-                                        : Colors.orange)),
+                                        ? context.palette.green
+                                        : context.palette.orange)),
+                            backgroundColor: isCustomUnset
+                                ? Theme.of(context)
+                                    .colorScheme
+                                    .surfaceContainerHigh
+                                : (isPendingConfirm
+                                    ? context.palette.orangePastel
+                                    : (due == 0
+                                        ? context.palette.greenPastel
+                                        : context.palette.orangePastel)),
+                            textColor: isCustomUnset
+                                ? Theme.of(context).colorScheme.onSurfaceVariant
+                                : (isPendingConfirm
+                                    ? context.palette.orangeText
+                                    : (due == 0
+                                        ? context.palette.greenText
+                                        : context.palette.orangeText)),
                           ),
                           if (isMyRow &&
                               !isTerminal &&

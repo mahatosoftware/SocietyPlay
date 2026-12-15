@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:societyplay/core/constants/role_permissions.dart';
 import 'package:societyplay/core/errors/app_exception.dart';
+import 'package:societyplay/core/theme/app_theme.dart';
 import 'package:societyplay/core/utils/validators.dart';
 import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/models/pooling_equipment_models.dart';
@@ -174,21 +175,41 @@ class _PurchaseListScreenState extends ConsumerState<PurchaseListScreen> {
                 ),
               ),
               const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.secondaryContainer,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  'SocietyPlay tracks group buy demand, vendor bids, and contributions only — it does not hold user funds.',
-                  style: Theme.of(context).textTheme.bodySmall,
+              SoftCard(
+                backgroundColor: context.palette.tealPastel,
+                borderColor: context.palette.teal.withValues(alpha: 0.28),
+                padding: const EdgeInsets.all(12),
+                elevated: false,
+                child: Row(
+                  children: [
+                    TintedIconBadge(
+                      icon: Icons.info_outline_rounded,
+                      color: context.palette.tealText,
+                      backgroundColor:
+                          context.palette.teal.withValues(alpha: 0.16),
+                      size: 36,
+                      iconSize: 18,
+                      circular: true,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'SocietyPlay tracks group buy demand, vendor bids, and contributions only — it does not hold user funds.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: context.palette.tealText,
+                              fontWeight: FontWeight.w500,
+                            ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 14),
               if (filtered.isEmpty)
                 EmptyStateWidget(
-                  icon: Icons.gavel_outlined,
+                  icon: Icons.gavel_rounded,
+                  secondaryIcon: Icons.savings_rounded,
+                  accentColor: context.palette.orange,
                   title: 'No Group Buys',
                   subtitle:
                       'Start a collective request and let vendors compete with bulk quotes.',
@@ -237,112 +258,141 @@ class _GroupBuyCard extends StatelessWidget {
     final cat = GroupBuyCategory.fromId(campaign.category);
     final pending =
         (campaign.targetAmount - campaign.collectedAmount).clamp(0.0, 1e9);
+    final palette = context.palette;
+    final tone = AppTheme.toneForCategory(context, cat.id);
+    final isCancelled = campaign.status == 'cancelled';
+    final isClosed =
+        campaign.status == 'completed' || campaign.status == 'closed';
+    final statusColor = isCancelled
+        ? palette.danger
+        : (isClosed ? Theme.of(context).colorScheme.outline : palette.green);
+    final statusBg = isCancelled
+        ? palette.dangerPastel
+        : (isClosed
+            ? Theme.of(context).colorScheme.surfaceContainerHigh
+            : palette.greenPastel);
+    final statusFg = isCancelled
+        ? palette.dangerText
+        : (isClosed
+            ? Theme.of(context).colorScheme.onSurfaceVariant
+            : palette.greenText);
 
-    return Card(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return SoftCard(
+      onTap: onTap,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  CircleAvatar(
-                    backgroundColor:
-                        Theme.of(context).colorScheme.primaryContainer,
-                    child: Icon(cat.icon,
-                        color: Theme.of(context).colorScheme.primary),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${cat.label} • #${campaign.purchaseId}',
-                          style: Theme.of(context).textTheme.labelSmall,
-                        ),
-                        Text(
-                          campaign.title,
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(fontWeight: FontWeight.bold),
-                        ),
-                      ],
-                    ),
-                  ),
-                  StatusChip(
-                    label: campaign.status.toUpperCase(),
-                    color: campaign.status == 'cancelled'
-                        ? Colors.red
-                        : (campaign.status == 'completed' ||
-                                campaign.status == 'closed'
-                            ? Colors.grey
-                            : Colors.green),
-                  ),
-                ],
+              TintedIconBadge(
+                icon: cat.icon,
+                color: tone.foreground,
+                backgroundColor: tone.pastel,
+                size: 46,
+                iconSize: 22,
               ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  Chip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text(scopeLabel),
-                  ),
-                  Chip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text('${campaign.participants.length} joined'),
-                  ),
-                  Chip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text(
-                      campaign.selectedQuotationPrice != null
-                          ? 'Winning Bid: ₹${campaign.selectedQuotationPrice!.toStringAsFixed(0)}'
-                          : 'Target: ₹${campaign.targetAmount.toStringAsFixed(0)}',
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${cat.label} • #${campaign.purchaseId}',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: tone.foreground,
+                            fontWeight: FontWeight.w600,
+                          ),
                     ),
-                  ),
-                  if (campaign.deadline != null)
-                    Chip(
-                      visualDensity: VisualDensity.compact,
-                      label: Text(
-                        'Ends ${DateFormat('dd MMM').format(campaign.deadline!)}',
-                      ),
+                    Text(
+                      campaign.title,
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
                     ),
-                  if (isJoined)
-                    const Chip(
-                      visualDensity: VisualDensity.compact,
-                      label: Text('Joined'),
-                    ),
-                ],
+                  ],
+                ),
               ),
-              const SizedBox(height: 10),
-              LinearProgressIndicator(
-                value: campaign.progress,
-                minHeight: 8,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              const SizedBox(height: 6),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Collected ₹${campaign.collectedAmount.toStringAsFixed(0)}',
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  Text(
-                    'Pending ₹${pending.toStringAsFixed(0)}',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
+              StatusChip(
+                label: campaign.status.toUpperCase(),
+                color: statusColor,
+                backgroundColor: statusBg,
+                textColor: statusFg,
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              StatusChip(
+                label: scopeLabel,
+                color: palette.teal,
+                backgroundColor: palette.tealPastel,
+                textColor: palette.tealText,
+              ),
+              StatusChip(
+                label: '${campaign.participants.length} joined',
+                color: palette.blue,
+                backgroundColor: palette.bluePastel,
+                textColor: palette.blueText,
+              ),
+              StatusChip(
+                label: campaign.selectedQuotationPrice != null
+                    ? 'Winning Bid: ₹${campaign.selectedQuotationPrice!.toStringAsFixed(0)}'
+                    : 'Target: ₹${campaign.targetAmount.toStringAsFixed(0)}',
+                color: palette.orange,
+                backgroundColor: palette.orangePastel,
+                textColor: palette.orangeText,
+              ),
+              if (campaign.deadline != null)
+                StatusChip(
+                  label: 'Ends ${DateFormat('dd MMM').format(campaign.deadline!)}',
+                  color: palette.purple,
+                  backgroundColor: palette.purplePastel,
+                  textColor: palette.purpleText,
+                ),
+              if (isJoined)
+                StatusChip(
+                  label: 'Joined',
+                  icon: Icons.check_circle_rounded,
+                  color: palette.green,
+                  backgroundColor: palette.greenPastel,
+                  textColor: palette.greenText,
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          LinearProgressIndicator(
+            value: campaign.progress,
+            minHeight: 8,
+            borderRadius: BorderRadius.circular(6),
+            color: palette.green,
+            backgroundColor: palette.greenPastel,
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Collected ₹${campaign.collectedAmount.toStringAsFixed(0)}',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: palette.greenText,
+                ),
+              ),
+              Text(
+                'Pending ₹${pending.toStringAsFixed(0)}',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: palette.orangeText,
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

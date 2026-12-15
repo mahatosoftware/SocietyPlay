@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:societyplay/core/constants/app_constants.dart';
 import 'package:societyplay/core/constants/role_permissions.dart';
 import 'package:societyplay/core/errors/app_exception.dart';
+import 'package:societyplay/core/theme/app_theme.dart';
 import 'package:societyplay/core/utils/validators.dart';
 import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/models/sports_models.dart';
@@ -48,45 +49,117 @@ class MatchListScreen extends ConsumerWidget {
         data: (list) {
           if (list.isEmpty) {
             return EmptyStateWidget(
-              icon: Icons.sports_cricket_outlined,
+              icon: Icons.sports_cricket_rounded,
+              secondaryIcon: Icons.emoji_events_rounded,
+              accentColor: context.palette.green,
               title: 'No Matches Scheduled',
               subtitle: 'Schedule a match for your society or play group.',
               actionLabel: canCreate ? 'Schedule Match' : null,
               onAction: canCreate ? () => context.push('/games/create') : null,
             );
           }
+          final palette = context.palette;
+          final theme = Theme.of(context);
           return ListView.separated(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
             itemCount: list.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            separatorBuilder: (_, _) => const SizedBox(height: 12),
             itemBuilder: (ctx, i) {
               final m = list[i];
               final isOpenToAll = m.groupId.isEmpty || m.groupId == 'general';
               final scopeText = isOpenToAll
                   ? 'Open to All'
-                  : 'Play Group: ${groupNames[m.groupId] ?? 'Group'}';
-              return Card(
-                child: ListTile(
-                  leading: CircleAvatar(
-                    child: Icon(
-                      m.status == 'cancelled'
-                          ? Icons.cancel_outlined
-                          : Icons.sports_outlined,
+                  : (groupNames[m.groupId] ?? 'Play Group');
+              final tone = AppTheme.toneForSport(ctx, m.sportType);
+              final isCancelled = m.status == 'cancelled';
+              final statusColor = isCancelled
+                  ? palette.danger
+                  : (m.isFull ? palette.orange : palette.green);
+              final statusBg = isCancelled
+                  ? palette.dangerPastel
+                  : (m.isFull ? palette.orangePastel : palette.greenPastel);
+              final statusFg = isCancelled
+                  ? palette.dangerText
+                  : (m.isFull ? palette.orangeText : palette.greenText);
+
+              return SoftCard(
+                onTap: () => context.push('/games/${m.matchId}'),
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TintedIconBadge(
+                      icon: isCancelled
+                          ? Icons.cancel_rounded
+                          : AppTheme.iconForSport(m.sportType),
+                      color: isCancelled ? palette.dangerText : tone.foreground,
+                      backgroundColor:
+                          isCancelled ? palette.dangerPastel : tone.pastel,
+                      size: 48,
+                      iconSize: 24,
                     ),
-                  ),
-                  title: Text(m.matchName),
-                  subtitle: Text(
-                    '${m.sportType} • $scopeText\n'
-                    '${DateFormat('dd MMM').format(m.scheduledDate)} ${m.startTime} • ${m.location} • ${m.participants.length}/${m.participantLimit} players',
-                  ),
-                  isThreeLine: true,
-                  trailing: StatusChip(
-                    label: m.status,
-                    color: m.status == 'cancelled'
-                        ? Colors.red
-                        : (m.isFull ? Colors.orange : Colors.green),
-                  ),
-                  onTap: () => context.push('/games/${m.matchId}'),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  m.matchName,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              StatusChip(
+                                label: m.status.toUpperCase(),
+                                color: statusColor,
+                                backgroundColor: statusBg,
+                                textColor: statusFg,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              StatusChip(
+                                label: m.sportType,
+                                color: tone.accent,
+                                backgroundColor: tone.pastel,
+                                textColor: tone.foreground,
+                              ),
+                              StatusChip(
+                                label: scopeText,
+                                color: palette.purple,
+                                backgroundColor: palette.purplePastel,
+                                textColor: palette.purpleText,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '${DateFormat('dd MMM').format(m.scheduledDate)} • ${m.startTime} • ${m.location}',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${m.participants.length}/${m.participantLimit} players joined',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: tone.foreground,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               );
             },
@@ -344,50 +417,85 @@ class MatchDetailsScreen extends ConsumerWidget {
           final canManage = match.organizerId == uid ||
               RolePermissions.canOrganizeMatch(role);
 
+          final palette = context.palette;
+          final tone = AppTheme.toneForSport(context, match.sportType);
+          final isCancelled = match.status == 'cancelled';
+
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(match.matchName,
-                          style: Theme.of(context).textTheme.headlineSmall),
-                      const SizedBox(height: 8),
-                      Chip(
-                        visualDensity: VisualDensity.compact,
-                        avatar: Icon(
-                          isOpenToAll
-                              ? Icons.public_outlined
-                              : Icons.groups_2_outlined,
-                          size: 16,
+              SoftCard(
+                backgroundColor: tone.pastel.withValues(alpha: 0.5),
+                borderColor: tone.accent.withValues(alpha: 0.25),
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        TintedIconBadge(
+                          icon: AppTheme.iconForSport(match.sportType),
+                          color: tone.foreground,
+                          backgroundColor: tone.accent.withValues(alpha: 0.16),
+                          size: 46,
                         ),
-                        label: Text(
-                          isOpenToAll
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            match.matchName,
+                            style: Theme.of(context)
+                                .textTheme
+                                .headlineSmall
+                                ?.copyWith(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        StatusChip(
+                          label: match.status.toUpperCase(),
+                          color: isCancelled ? palette.danger : palette.green,
+                          backgroundColor: isCancelled
+                              ? palette.dangerPastel
+                              : palette.greenPastel,
+                          textColor: isCancelled
+                              ? palette.dangerText
+                              : palette.greenText,
+                        ),
+                        StatusChip(
+                          label: match.sportType,
+                          color: tone.accent,
+                          backgroundColor: tone.pastel,
+                          textColor: tone.foreground,
+                        ),
+                        StatusChip(
+                          label: isOpenToAll
                               ? 'Open to All'
                               : 'Play Group: ${groupMatch?.groupName ?? 'Group'}',
+                          icon: isOpenToAll
+                              ? Icons.public_outlined
+                              : Icons.groups_2_outlined,
+                          color: palette.purple,
+                          backgroundColor: palette.purplePastel,
+                          textColor: palette.purpleText,
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text('Sport: ${match.sportType}'),
-                      Text('Location: ${match.location}'),
-                      Text(
-                        'When: ${DateFormat('dd MMM yyyy').format(match.scheduledDate)} • ${match.startTime} - ${match.endTime}',
-                      ),
-                      Text(
-                        'Players: ${match.participants.length} / ${match.participantLimit} (Subs: ${match.substitutes.length})',
-                      ),
-                      const SizedBox(height: 10),
-                      StatusChip(
-                        label: match.status.toUpperCase(),
-                        color: match.status == 'cancelled'
-                            ? Colors.red
-                            : Colors.green,
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Text('Location: ${match.location}'),
+                    const SizedBox(height: 4),
+                    Text(
+                      'When: ${DateFormat('dd MMM yyyy').format(match.scheduledDate)} • ${match.startTime} - ${match.endTime}',
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Players: ${match.participants.length} / ${match.participantLimit} (Subs: ${match.substitutes.length})',
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 16),

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:societyplay/core/constants/app_constants.dart';
+import 'package:societyplay/core/theme/app_theme.dart';
+import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/repositories/providers.dart';
 
 class SplashScreen extends ConsumerWidget {
@@ -25,40 +27,69 @@ class SplashScreen extends ConsumerWidget {
     });
 
     final theme = Theme.of(context);
+    final palette = context.palette;
     return Scaffold(
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(24),
-              child: Image.asset(
-                'assets/images/app_icon.jpg',
-                width: 96,
-                height: 96,
-                fit: BoxFit.cover,
-              ),
+      body: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              palette.bluePastel,
+              theme.scaffoldBackgroundColor,
+              palette.greenPastel,
+            ],
+          ),
+        ),
+        child: Center(
+          child: AnimatedFadeSlide(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(28),
+                    boxShadow: [
+                      BoxShadow(
+                        color: palette.blue.withValues(alpha: 0.22),
+                        blurRadius: 24,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(28),
+                    child: Image.asset(
+                      'assets/images/app_icon.jpg',
+                      width: 104,
+                      height: 104,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 22),
+                Text(
+                  AppConstants.appName,
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  AppConstants.tagline,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 32),
+                if (authAsync.isLoading ||
+                    (authAsync.valueOrNull != null &&
+                        (profileAsync.isLoading || membershipsAsync.isLoading)))
+                  const CircularProgressIndicator(),
+              ],
             ),
-            const SizedBox(height: 20),
-            Text(
-              AppConstants.appName,
-              style: theme.textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              AppConstants.tagline,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 32),
-            if (authAsync.isLoading ||
-                (authAsync.valueOrNull != null &&
-                    (profileAsync.isLoading || membershipsAsync.isLoading)))
-              const CircularProgressIndicator(),
-          ],
+          ),
         ),
       ),
     );

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:societyplay/core/constants/role_permissions.dart';
 import 'package:societyplay/core/errors/app_exception.dart';
+import 'package:societyplay/core/theme/app_theme.dart';
 import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/models/community.dart';
 import 'package:societyplay/data/repositories/providers.dart';
@@ -58,12 +59,17 @@ class SocietyHomeScreen extends ConsumerWidget {
           if (community == null) {
             return EmptyStateWidget(
               icon: Icons.apartment_outlined,
+              secondaryIcon: Icons.sports_cricket_rounded,
+              accentColor: context.palette.blue,
               title: 'No Active Community',
               subtitle: 'Join or create a society or play club to get started.',
               actionLabel: 'Discover Communities',
               onAction: () => context.go('/discover'),
             );
           }
+
+          final palette = context.palette;
+          final theme = Theme.of(context);
 
           return RefreshIndicator(
             onRefresh: () async {
@@ -74,30 +80,83 @@ class SocietyHomeScreen extends ConsumerWidget {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
+                AnimatedFadeSlide(
+                  child: GradientBannerCard(
+                    colors: [palette.blue, palette.teal],
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(
-                              child: Text(
-                                community.name,
-                                style: Theme.of(context).textTheme.titleLarge,
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: const Icon(
+                                Icons.apartment_rounded,
+                                color: Colors.white,
+                                size: 24,
                               ),
                             ),
-                            StatusChip(
-                              label: role.label,
-                              color: Theme.of(context).colorScheme.primary,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    community.name,
+                                    style: theme.textTheme.titleLarge?.copyWith(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    community.city,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.88),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.22),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                role.label,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Code: ${community.code} • ${community.city} • ${community.memberCount} Members',
-                          style: Theme.of(context).textTheme.bodySmall,
+                        const SizedBox(height: 14),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            _BannerPill(
+                              icon: Icons.tag_rounded,
+                              label: 'Code: ${community.code}',
+                            ),
+                            _BannerPill(
+                              icon: Icons.people_alt_rounded,
+                              label: '${community.memberCount} Members',
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -109,83 +168,241 @@ class SocietyHomeScreen extends ConsumerWidget {
                     _StatCard(
                       label: 'Groups',
                       value: '${groups.length}',
-                      icon: Icons.groups_2_outlined,
+                      icon: Icons.groups_2_rounded,
+                      accentColor: palette.purple,
+                      pastelColor: palette.purplePastel,
+                      foregroundColor: palette.purpleText,
                       onTap: () => context.go('/groups'),
                     ),
                     const SizedBox(width: 10),
                     _StatCard(
                       label: 'Matches',
                       value: '${matches.length}',
-                      icon: Icons.sports_cricket_outlined,
+                      icon: Icons.sports_cricket_rounded,
+                      accentColor: palette.green,
+                      pastelColor: palette.greenPastel,
+                      foregroundColor: palette.greenText,
                       onTap: () => context.go('/games'),
                     ),
                     const SizedBox(width: 10),
                     _StatCard(
                       label: 'Purchases',
                       value: '${purchases.length}',
-                      icon: Icons.savings_outlined,
+                      icon: Icons.savings_rounded,
+                      accentColor: palette.orange,
+                      pastelColor: palette.orangePastel,
+                      foregroundColor: palette.orangeText,
                       onTap: () => context.go('/pooling'),
                     ),
                   ],
                 ),
-                const SizedBox(height: 20),
-                Text(
-                  'Quick Actions',
-                  style: Theme.of(context).textTheme.titleMedium,
+                const SizedBox(height: 22),
+                SectionHeader(
+                  title: 'Quick Actions',
+                  icon: Icons.bolt_rounded,
+                  color: palette.blueText,
+                  backgroundColor: palette.bluePastel,
                 ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
+                const SizedBox(height: 12),
+                Row(
                   children: [
-                    ActionChip(
-                      avatar: const Icon(Icons.inventory_2_outlined, size: 18),
-                      label: const Text('Shared Equipment'),
-                      onPressed: () => context.push('/equipment'),
-                    ),
-                    ActionChip(
-                      avatar: const Icon(Icons.people_outline, size: 18),
-                      label: const Text('Members'),
-                      onPressed: () => context.push('/members'),
-                    ),
-                    if (RolePermissions.canManageInvitations(role))
-                      ActionChip(
-                        avatar: const Icon(Icons.qr_code, size: 18),
-                        label: const Text('Invite'),
-                        onPressed: () => context.push('/invitations'),
+                    Expanded(
+                      child: _QuickActionTile(
+                        icon: Icons.inventory_2_rounded,
+                        label: 'Equipment',
+                        color: palette.tealText,
+                        pastel: palette.tealPastel,
+                        onTap: () => context.push('/equipment'),
                       ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _QuickActionTile(
+                        icon: Icons.people_rounded,
+                        label: 'Members',
+                        color: palette.blueText,
+                        pastel: palette.bluePastel,
+                        onTap: () => context.push('/members'),
+                      ),
+                    ),
+                    if (RolePermissions.canManageInvitations(role)) ...[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _QuickActionTile(
+                          icon: Icons.qr_code_2_rounded,
+                          label: 'Invite',
+                          color: palette.pinkText,
+                          pastel: palette.pinkPastel,
+                          onTap: () => context.push('/invitations'),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
-                const SizedBox(height: 20),
-                Text(
-                  'Upcoming Matches',
-                  style: Theme.of(context).textTheme.titleMedium,
+                const SizedBox(height: 22),
+                SectionHeader(
+                  title: 'Upcoming Matches',
+                  icon: Icons.emoji_events_rounded,
+                  color: palette.greenText,
+                  backgroundColor: palette.greenPastel,
+                  trailing: TextButton(
+                    onPressed: () => context.go('/games'),
+                    child: const Text('See All'),
+                  ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 if (matches.isEmpty)
-                  const Card(
-                    child: Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Text('No matches scheduled yet.'),
+                  SoftCard(
+                    backgroundColor: palette.greenPastel.withValues(alpha: 0.6),
+                    borderColor: palette.green.withValues(alpha: 0.25),
+                    child: Row(
+                      children: [
+                        TintedIconBadge(
+                          icon: Icons.sports_cricket_rounded,
+                          color: palette.greenText,
+                          backgroundColor: palette.green.withValues(alpha: 0.14),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'No matches scheduled yet. Tap Games to organize one!',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: palette.greenText,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   )
                 else
-                  ...matches.take(3).map(
-                        (m) => Card(
-                          child: ListTile(
-                            leading: const Icon(Icons.sports_outlined),
-                            title: Text(m.matchName),
-                            subtitle: Text(
-                              '${m.sportType} • ${m.location} • ${m.participants.length}/${m.participantLimit}',
+                  ...matches.take(3).map((m) {
+                    final tone = AppTheme.toneForSport(context, m.sportType);
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: SoftCard(
+                        onTap: () => context.push('/games/${m.matchId}'),
+                        child: Row(
+                          children: [
+                            TintedIconBadge(
+                              icon: AppTheme.iconForSport(m.sportType),
+                              color: tone.foreground,
+                              backgroundColor: tone.pastel,
+                              size: 46,
                             ),
-                            onTap: () => context.push('/games/${m.matchId}'),
-                          ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    m.matchName,
+                                    style:
+                                        theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    '${m.sportType} • ${m.location}',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            StatusChip(
+                              label:
+                                  '${m.participants.length}/${m.participantLimit}',
+                              icon: Icons.people_outline,
+                              color: tone.accent,
+                              backgroundColor: tone.pastel,
+                              textColor: tone.foreground,
+                            ),
+                          ],
                         ),
                       ),
+                    );
+                  }),
               ],
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _BannerPill extends StatelessWidget {
+  const _BannerPill({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: Colors.white),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickActionTile extends StatelessWidget {
+  const _QuickActionTile({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.pastel,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final Color pastel;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return SoftCard(
+      backgroundColor: pastel.withValues(alpha: 0.7),
+      borderColor: color.withValues(alpha: 0.2),
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
+      onTap: onTap,
+      elevated: false,
+      child: Column(
+        children: [
+          Icon(icon, color: color, size: 22),
+          const SizedBox(height: 6),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w700,
+                ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
       ),
     );
   }
@@ -196,37 +413,54 @@ class _StatCard extends StatelessWidget {
     required this.label,
     required this.value,
     required this.icon,
+    required this.accentColor,
+    required this.pastelColor,
+    required this.foregroundColor,
     required this.onTap,
   });
 
   final String label;
   final String value;
   final IconData icon;
+  final Color accentColor;
+  final Color pastelColor;
+  final Color foregroundColor;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     return Expanded(
-      child: Card(
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
-            child: Column(
-              children: [
-                Icon(icon, color: Theme.of(context).colorScheme.primary),
-                const SizedBox(height: 6),
-                Text(
-                  value,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                ),
-                Text(label, style: Theme.of(context).textTheme.bodySmall),
-              ],
+      child: SoftCard(
+        backgroundColor: pastelColor.withValues(alpha: 0.85),
+        borderColor: accentColor.withValues(alpha: 0.24),
+        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
+        onTap: onTap,
+        child: Column(
+          children: [
+            TintedIconBadge(
+              icon: icon,
+              color: foregroundColor,
+              backgroundColor: accentColor.withValues(alpha: 0.16),
+              size: 38,
+              iconSize: 20,
+              circular: true,
             ),
-          ),
+            const SizedBox(height: 8),
+            Text(
+              value,
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: foregroundColor,
+                  ),
+            ),
+            Text(
+              label,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: foregroundColor.withValues(alpha: 0.85),
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+          ],
         ),
       ),
     );
@@ -241,46 +475,92 @@ class SocietyAdminDashboardScreen extends ConsumerWidget {
     final community = ref.watch(activeCommunityProvider).valueOrNull;
     final pendingReqs =
         ref.watch(pendingJoinRequestsProvider).valueOrNull ?? const [];
+    final palette = context.palette;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Society Admin Dashboard')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          ListTile(
-            leading: const Icon(Icons.person_add_alt_1_outlined),
-            title: const Text('Pending Join Requests'),
-            trailing: Badge(
-              isLabelVisible: pendingReqs.isNotEmpty,
-              label: Text('${pendingReqs.length}'),
-              child: const Icon(Icons.chevron_right),
-            ),
+          SoftCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             onTap: () => context.push('/admin/requests'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.people_outline),
-            title: const Text('Member Management'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => context.push('/members'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.qr_code_2_outlined),
-            title: const Text('Invitation Management & QR'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => context.push('/invitations'),
-          ),
-          if (!(community?.isPrivatePlay ?? false))
-            ListTile(
-              leading: const Icon(Icons.apartment_outlined),
-              title: const Text('Blocks and Flats'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => context.push('/admin/blocks'),
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: TintedIconBadge(
+                icon: Icons.person_add_alt_1_rounded,
+                color: palette.blueText,
+                backgroundColor: palette.bluePastel,
+              ),
+              title: const Text('Pending Join Requests'),
+              trailing: Badge(
+                isLabelVisible: pendingReqs.isNotEmpty,
+                label: Text('${pendingReqs.length}'),
+                child: const Icon(Icons.chevron_right),
+              ),
             ),
-          ListTile(
-            leading: const Icon(Icons.settings_outlined),
-            title: const Text('Society Settings'),
-            trailing: const Icon(Icons.chevron_right),
+          ),
+          const SizedBox(height: 10),
+          SoftCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            onTap: () => context.push('/members'),
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: TintedIconBadge(
+                icon: Icons.people_rounded,
+                color: palette.greenText,
+                backgroundColor: palette.greenPastel,
+              ),
+              title: const Text('Member Management'),
+              trailing: const Icon(Icons.chevron_right),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SoftCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            onTap: () => context.push('/invitations'),
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: TintedIconBadge(
+                icon: Icons.qr_code_2_rounded,
+                color: palette.purpleText,
+                backgroundColor: palette.purplePastel,
+              ),
+              title: const Text('Invitation Management & QR'),
+              trailing: const Icon(Icons.chevron_right),
+            ),
+          ),
+          if (!(community?.isPrivatePlay ?? false)) ...[
+            const SizedBox(height: 10),
+            SoftCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              onTap: () => context.push('/admin/blocks'),
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: TintedIconBadge(
+                  icon: Icons.apartment_rounded,
+                  color: palette.orangeText,
+                  backgroundColor: palette.orangePastel,
+                ),
+                title: const Text('Blocks and Flats'),
+                trailing: const Icon(Icons.chevron_right),
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          SoftCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             onTap: () => context.push('/admin/settings'),
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: TintedIconBadge(
+                icon: Icons.settings_rounded,
+                color: palette.tealText,
+                backgroundColor: palette.tealPastel,
+              ),
+              title: const Text('Society Settings'),
+              trailing: const Icon(Icons.chevron_right),
+            ),
           ),
         ],
       ),

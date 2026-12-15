@@ -25,7 +25,8 @@ class PendingJoinRequestsScreen extends ConsumerWidget {
               data: (list) {
                 if (list.isEmpty) {
                   return const EmptyStateWidget(
-                    icon: Icons.inbox_outlined,
+                    icon: Icons.inbox_rounded,
+                    secondaryIcon: Icons.check_circle_outline,
                     title: 'No Pending Requests',
                     subtitle: 'All membership requests have been reviewed.',
                   );

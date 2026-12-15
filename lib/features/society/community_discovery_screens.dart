@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:societyplay/core/constants/app_constants.dart';
 import 'package:societyplay/core/errors/app_exception.dart';
+import 'package:societyplay/core/theme/app_theme.dart';
 import 'package:societyplay/core/utils/validators.dart';
 import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/models/user_profile.dart';
@@ -37,30 +38,27 @@ class CommunityDiscoveryScreen extends ConsumerWidget {
         padding: const EdgeInsets.all(16),
         children: [
           if (activeMemberships.isNotEmpty) ...[
-            Text(
-              'Your Communities',
-              style: Theme.of(context).textTheme.titleMedium,
+            SectionHeader(
+              title: 'Your Communities',
+              icon: Icons.verified_rounded,
+              color: context.palette.purpleText,
+              backgroundColor: context.palette.purplePastel,
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             ...activeMemberships.map(
-              (m) => Card(
-                child: ListTile(
-                  leading: CircleAvatar(
-                    child: Icon(
-                      m.communityType == AppConstants.privateCommunity
-                          ? Icons.sports_soccer
-                          : Icons.apartment,
-                    ),
-                  ),
-                  title: Text(m.communityName),
-                  subtitle: Text(m.role.toUpperCase()),
-                  trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+              (m) => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: SoftCard(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                   onTap: () async {
                     final uid = ref.read(authStateProvider).valueOrNull?.uid;
                     ref.read(selectedCommunityIdProvider.notifier).state =
                         m.communityId;
                     if (uid != null) {
-                      await ref.read(userRepositoryProvider).setLastActiveCommunity(
+                      await ref
+                          .read(userRepositoryProvider)
+                          .setLastActiveCommunity(
                             userId: uid,
                             communityId: m.communityId,
                             communityType: m.communityType,
@@ -68,46 +66,81 @@ class CommunityDiscoveryScreen extends ConsumerWidget {
                     }
                     if (context.mounted) context.go('/home');
                   },
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: TintedIconBadge(
+                      icon: m.communityType == AppConstants.privateCommunity
+                          ? Icons.sports_soccer_rounded
+                          : Icons.apartment_rounded,
+                      color: m.communityType == AppConstants.privateCommunity
+                          ? context.palette.greenText
+                          : context.palette.blueText,
+                      backgroundColor:
+                          m.communityType == AppConstants.privateCommunity
+                              ? context.palette.greenPastel
+                              : context.palette.bluePastel,
+                    ),
+                    title: Text(
+                      m.communityName,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(m.role.toUpperCase()),
+                    trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                  ),
                 ),
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
           ],
-          Text(
-            'Residential Societies',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 8),
-          _ActionCard(
-            icon: Icons.add_home_work_outlined,
-            title: 'Create a Society',
-            subtitle: 'Register your apartment society or gated community',
-            onTap: () => context.push('/community/create?type=residentialSociety'),
+          SectionHeader(
+            title: 'Residential Societies',
+            icon: Icons.apartment_rounded,
+            color: context.palette.blueText,
+            backgroundColor: context.palette.bluePastel,
           ),
           const SizedBox(height: 10),
           _ActionCard(
-            icon: Icons.search,
+            icon: Icons.add_home_work_rounded,
+            title: 'Create a Society',
+            subtitle: 'Register your apartment society or gated community',
+            color: context.palette.blueText,
+            pastel: context.palette.bluePastel,
+            onTap: () =>
+                context.push('/community/create?type=residentialSociety'),
+          ),
+          const SizedBox(height: 10),
+          _ActionCard(
+            icon: Icons.search_rounded,
             title: 'Join a Society',
             subtitle: 'Search by name, locality, city, or enter society code',
+            color: context.palette.tealText,
+            pastel: context.palette.tealPastel,
             onTap: () => context.push('/join/search'),
           ),
           const SizedBox(height: 20),
-          Text(
-            'Private Play Communities',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 8),
-          _ActionCard(
-            icon: Icons.group_add_outlined,
-            title: 'Create a Private Play Community',
-            subtitle: 'Start a local cricket, football, or badminton club',
-            onTap: () => context.push('/community/create?type=privateCommunity'),
+          SectionHeader(
+            title: 'Private Play Communities',
+            icon: Icons.sports_cricket_rounded,
+            color: context.palette.greenText,
+            backgroundColor: context.palette.greenPastel,
           ),
           const SizedBox(height: 10),
           _ActionCard(
-            icon: Icons.pin_outlined,
+            icon: Icons.group_add_rounded,
+            title: 'Create a Private Play Community',
+            subtitle: 'Start a local cricket, football, or badminton club',
+            color: context.palette.greenText,
+            pastel: context.palette.greenPastel,
+            onTap: () =>
+                context.push('/community/create?type=privateCommunity'),
+          ),
+          const SizedBox(height: 10),
+          _ActionCard(
+            icon: Icons.qr_code_scanner_rounded,
             title: 'Join with Code or QR',
             subtitle: 'Enter an invite code or scan a community QR code',
+            color: context.palette.orangeText,
+            pastel: context.palette.orangePastel,
             onTap: () => context.push('/join/code'),
           ),
         ],
@@ -121,28 +154,34 @@ class _ActionCard extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.subtitle,
+    required this.color,
+    required this.pastel,
     required this.onTap,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
+  final Color color;
+  final Color pastel;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
+    return SoftCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      onTap: onTap,
       child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        leading: CircleAvatar(
-          backgroundColor: theme.colorScheme.primaryContainer,
-          child: Icon(icon, color: theme.colorScheme.primary),
+        contentPadding: EdgeInsets.zero,
+        leading: TintedIconBadge(
+          icon: icon,
+          color: color,
+          backgroundColor: pastel,
+          circular: true,
         ),
         title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
         subtitle: Text(subtitle),
         trailing: const Icon(Icons.chevron_right),
-        onTap: onTap,
       ),
     );
   }
@@ -415,7 +454,12 @@ class MyCommunitiesScreen extends ConsumerWidget {
                   title: Text(m.communityName),
                   subtitle: Text('${m.role.toUpperCase()} • ${m.membershipStatus}'),
                   trailing: isSelected
-                      ? const StatusChip(label: 'Active', color: Colors.green)
+                      ? StatusChip(
+                          label: 'Active',
+                          color: context.palette.green,
+                          backgroundColor: context.palette.greenPastel,
+                          textColor: context.palette.greenText,
+                        )
                       : const Icon(Icons.swap_horiz),
                   onTap: () async {
                     final uid = ref.read(authStateProvider).valueOrNull?.uid;
@@ -477,7 +521,7 @@ void showCommunitySwitcherSheet(BuildContext context, WidgetRef ref) {
                   title: Text(m.communityName),
                   subtitle: Text(m.role),
                   trailing: m.communityId == activeId
-                      ? const Icon(Icons.check_circle, color: Colors.green)
+                      ? Icon(Icons.check_circle, color: context.palette.green)
                       : null,
                   onTap: () async {
                     final uid = ref.read(authStateProvider).valueOrNull?.uid;

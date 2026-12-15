@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:societyplay/core/errors/app_exception.dart';
+import 'package:societyplay/core/theme/app_theme.dart';
 import 'package:societyplay/core/utils/validators.dart';
 import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/models/user_profile.dart';
@@ -27,27 +28,43 @@ class MyProfileScreen extends ConsumerWidget {
               subtitle: 'Please sign in again.',
             );
           }
+          final palette = context.palette;
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
+              AnimatedFadeSlide(
+                child: GradientBannerCard(
+                  colors: [palette.blue, palette.purple],
                   child: Row(
                     children: [
-                      CircleAvatar(
-                        radius: 34,
-                        backgroundImage: profile.photoUrl != null
-                            ? NetworkImage(profile.photoUrl!)
-                            : null,
-                        child: profile.photoUrl == null
-                            ? Text(
-                                profile.displayName.isNotEmpty
-                                    ? profile.displayName[0].toUpperCase()
-                                    : '?',
-                                style: const TextStyle(fontSize: 24),
-                              )
-                            : null,
+                      Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.7),
+                            width: 2,
+                          ),
+                        ),
+                        child: CircleAvatar(
+                          radius: 32,
+                          backgroundColor: Colors.white.withValues(alpha: 0.22),
+                          backgroundImage: profile.photoUrl != null
+                              ? NetworkImage(profile.photoUrl!)
+                              : null,
+                          child: profile.photoUrl == null
+                              ? Text(
+                                  profile.displayName.isNotEmpty
+                                      ? profile.displayName[0].toUpperCase()
+                                      : '?',
+                                  style: const TextStyle(
+                                    fontSize: 24,
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                )
+                              : null,
+                        ),
                       ),
                       const SizedBox(width: 16),
                       Expanded(
@@ -56,18 +73,34 @@ class MyProfileScreen extends ConsumerWidget {
                           children: [
                             Text(
                               profile.displayName,
-                              style: Theme.of(context).textTheme.titleLarge,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleLarge
+                                  ?.copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w800,
+                                  ),
                             ),
+                            const SizedBox(height: 2),
                             Text(
                               '@${profile.username}',
-                              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                    color: Theme.of(context).colorScheme.primary,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodyMedium
+                                  ?.copyWith(
+                                    color: Colors.white.withValues(alpha: 0.9),
+                                    fontWeight: FontWeight.w600,
                                   ),
                             ),
                             const SizedBox(height: 4),
                             Text(
                               profile.email,
-                              style: Theme.of(context).textTheme.bodySmall,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
+                                    color: Colors.white.withValues(alpha: 0.8),
+                                  ),
                             ),
                           ],
                         ),
@@ -76,42 +109,95 @@ class MyProfileScreen extends ConsumerWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 16),
-              ListTile(
-                leading: const Icon(Icons.edit_outlined),
-                title: const Text('Edit Profile'),
-                trailing: const Icon(Icons.chevron_right),
+              const SizedBox(height: 18),
+              SoftCard(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                 onTap: () => context.push('/profile/edit'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.groups_outlined),
-                title: const Text('My Communities'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push('/communities'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.notifications_outlined),
-                title: const Text('Notification Settings'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push('/profile/notifications'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.manage_accounts_outlined),
-                title: const Text('Account Settings'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push('/profile/account'),
-              ),
-              const Divider(height: 32),
-              ListTile(
-                leading: Icon(Icons.logout, color: Theme.of(context).colorScheme.error),
-                title: Text(
-                  'Sign Out',
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: TintedIconBadge(
+                    icon: Icons.edit_rounded,
+                    color: palette.blueText,
+                    backgroundColor: palette.bluePastel,
+                  ),
+                  title: const Text('Edit Profile'),
+                  trailing: const Icon(Icons.chevron_right),
                 ),
+              ),
+              const SizedBox(height: 10),
+              SoftCard(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                onTap: () => context.push('/communities'),
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: TintedIconBadge(
+                    icon: Icons.groups_rounded,
+                    color: palette.greenText,
+                    backgroundColor: palette.greenPastel,
+                  ),
+                  title: const Text('My Communities'),
+                  trailing: const Icon(Icons.chevron_right),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SoftCard(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                onTap: () => context.push('/profile/notifications'),
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: TintedIconBadge(
+                    icon: Icons.notifications_rounded,
+                    color: palette.orangeText,
+                    backgroundColor: palette.orangePastel,
+                  ),
+                  title: const Text('Notification Settings'),
+                  trailing: const Icon(Icons.chevron_right),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SoftCard(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                onTap: () => context.push('/profile/account'),
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: TintedIconBadge(
+                    icon: Icons.manage_accounts_rounded,
+                    color: palette.purpleText,
+                    backgroundColor: palette.purplePastel,
+                  ),
+                  title: const Text('Account Settings'),
+                  trailing: const Icon(Icons.chevron_right),
+                ),
+              ),
+              const SizedBox(height: 18),
+              SoftCard(
+                backgroundColor: palette.dangerPastel,
+                borderColor: palette.danger.withValues(alpha: 0.25),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                 onTap: () async {
                   await ref.read(authRepositoryProvider).signOut();
                   if (context.mounted) context.go('/welcome');
                 },
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: TintedIconBadge(
+                    icon: Icons.logout_rounded,
+                    color: palette.dangerText,
+                    backgroundColor: palette.danger.withValues(alpha: 0.14),
+                  ),
+                  title: Text(
+                    'Sign Out',
+                    style: TextStyle(
+                      color: palette.dangerText,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
               ),
             ],
           );

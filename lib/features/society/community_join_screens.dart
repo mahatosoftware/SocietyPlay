@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:societyplay/core/errors/app_exception.dart';
+import 'package:societyplay/core/theme/app_theme.dart';
 import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/models/community.dart';
 import 'package:societyplay/data/repositories/providers.dart';
@@ -190,8 +191,14 @@ class SocietyDetailsScreen extends ConsumerWidget {
                             StatusChip(
                               label: c.status.toUpperCase(),
                               color: c.status == 'verified'
-                                  ? Colors.green
-                                  : Colors.orange,
+                                  ? context.palette.green
+                                  : context.palette.orange,
+                              backgroundColor: c.status == 'verified'
+                                  ? context.palette.greenPastel
+                                  : context.palette.orangePastel,
+                              textColor: c.status == 'verified'
+                                  ? context.palette.greenText
+                                  : context.palette.orangeText,
                             ),
                           ],
                         ),
@@ -511,8 +518,14 @@ class PendingRequestStatusScreen extends ConsumerWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.hourglass_top_rounded,
-                size: 64, color: Colors.orange),
+            TintedIconBadge(
+              icon: Icons.hourglass_top_rounded,
+              color: context.palette.orangeText,
+              backgroundColor: context.palette.orangePastel,
+              circular: true,
+              size: 76,
+              iconSize: 38,
+            ),
             const SizedBox(height: 16),
             Text(
               'Awaiting Admin Approval',

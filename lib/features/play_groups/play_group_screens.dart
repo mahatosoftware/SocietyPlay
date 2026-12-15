@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:societyplay/core/constants/app_constants.dart';
 import 'package:societyplay/core/constants/role_permissions.dart';
 import 'package:societyplay/core/errors/app_exception.dart';
+import 'package:societyplay/core/theme/app_theme.dart';
 import 'package:societyplay/core/utils/validators.dart';
 import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/models/sports_models.dart';
@@ -50,7 +51,9 @@ class PlayGroupListScreen extends ConsumerWidget {
         data: (list) {
           if (list.isEmpty) {
             return EmptyStateWidget(
-              icon: Icons.groups_2_outlined,
+              icon: Icons.groups_2_rounded,
+              secondaryIcon: Icons.sports_soccer_rounded,
+              accentColor: context.palette.purple,
               title: 'No Play Groups Yet',
               subtitle:
                   'Create a sports group like Evening Cricket or Kids Badminton.',
@@ -59,22 +62,59 @@ class PlayGroupListScreen extends ConsumerWidget {
             );
           }
           return ListView.separated(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
             itemCount: list.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            separatorBuilder: (_, _) => const SizedBox(height: 12),
             itemBuilder: (ctx, i) {
               final g = list[i];
-              return Card(
-                child: ListTile(
-                  leading: CircleAvatar(
-                    child: Text(
-                      g.sportType.isNotEmpty ? g.sportType[0] : 'S',
+              final tone = AppTheme.toneForSport(ctx, g.sportType);
+              return SoftCard(
+                onTap: () => context.push('/groups/${g.groupId}'),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(
+                  children: [
+                    TintedIconBadge(
+                      icon: AppTheme.iconForSport(g.sportType),
+                      color: tone.foreground,
+                      backgroundColor: tone.pastel,
+                      size: 48,
+                      iconSize: 24,
                     ),
-                  ),
-                  title: Text(g.groupName),
-                  subtitle: Text('${g.sportType} • ${g.approvalMode}'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => context.push('/groups/${g.groupId}'),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            g.groupName,
+                            style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              StatusChip(
+                                label: g.sportType,
+                                color: tone.accent,
+                                backgroundColor: tone.pastel,
+                                textColor: tone.foreground,
+                              ),
+                              StatusChip(
+                                label: g.approvalMode,
+                                color: ctx.palette.blue,
+                                backgroundColor: ctx.palette.bluePastel,
+                                textColor: ctx.palette.blueText,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right),
+                  ],
                 ),
               );
             },

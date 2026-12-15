@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:societyplay/core/constants/role_permissions.dart';
+import 'package:societyplay/core/theme/app_theme.dart';
 import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/models/pooling_equipment_models.dart';
 import 'package:societyplay/data/repositories/providers.dart';
@@ -78,9 +79,11 @@ class VendorBiddingScreen extends ConsumerWidget {
                             ),
                           ),
                           if (b.isSelected)
-                            const StatusChip(
+                            StatusChip(
                               label: 'WINNING BID',
-                              color: Colors.green,
+                              color: context.palette.green,
+                              backgroundColor: context.palette.greenPastel,
+                              textColor: context.palette.greenText,
                             ),
                         ],
                       ),

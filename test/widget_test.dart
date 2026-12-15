@@ -47,4 +47,42 @@ void main() {
     await tester.tap(find.text('Schedule'));
     expect(tapped, isTrue);
   });
+
+  testWidgets('AppTheme light and dark expose AppPalette tokens and widgets',
+      (WidgetTester tester) async {
+    final lightTheme = AppTheme.light();
+    final darkTheme = AppTheme.dark();
+
+    expect(lightTheme.scaffoldBackgroundColor, AppTheme.lightBackground);
+    expect(lightTheme.colorScheme.primary, AppTheme.primaryBlue);
+    expect(lightTheme.colorScheme.secondary, AppTheme.secondaryGreen);
+    expect(lightTheme.extension<AppPalette>(), isNotNull);
+    expect(darkTheme.extension<AppPalette>(), isNotNull);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: lightTheme,
+        home: Scaffold(
+          body: ListView(
+            children: const [
+              GradientBannerCard(
+                colors: [AppTheme.primaryBlue, AppTheme.accentTeal],
+                child: Text('Banner'),
+              ),
+              SectionHeader(title: 'Matches', icon: Icons.sports_cricket),
+              SoftCard(
+                child: TintedIconBadge(
+                  icon: Icons.groups_2_rounded,
+                  color: AppTheme.accentPurple,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Banner'), findsOneWidget);
+    expect(find.text('Matches'), findsOneWidget);
+  });
 }

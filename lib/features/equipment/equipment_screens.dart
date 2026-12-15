@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:societyplay/core/constants/app_constants.dart';
 import 'package:societyplay/core/constants/role_permissions.dart';
 import 'package:societyplay/core/errors/app_exception.dart';
+import 'package:societyplay/core/theme/app_theme.dart';
 import 'package:societyplay/core/utils/validators.dart';
 import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/models/pooling_equipment_models.dart';
@@ -34,7 +35,9 @@ class EquipmentListScreen extends ConsumerWidget {
         data: (list) {
           if (list.isEmpty) {
             return EmptyStateWidget(
-              icon: Icons.inventory_2_outlined,
+              icon: Icons.inventory_2_rounded,
+              secondaryIcon: Icons.sports_cricket_rounded,
+              accentColor: context.palette.teal,
               title: 'No Equipment Added',
               subtitle:
                   'Track shared bats, footballs, badminton rackets, and more.',
@@ -42,27 +45,40 @@ class EquipmentListScreen extends ConsumerWidget {
               onAction: canAdd ? () => context.push('/equipment/add') : null,
             );
           }
+          final palette = context.palette;
           return ListView.separated(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
             itemCount: list.length,
             separatorBuilder: (_, _) => const SizedBox(height: 10),
             itemBuilder: (ctx, i) {
               final item = list[i];
-              return Card(
+              final available = item.availableQuantity > 0;
+              return SoftCard(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                onTap: () => context.push('/equipment/${item.equipmentId}'),
                 child: ListTile(
-                  leading: const Icon(Icons.sports_handball_outlined),
-                  title: Text(item.name),
+                  contentPadding: EdgeInsets.zero,
+                  leading: TintedIconBadge(
+                    icon: Icons.sports_handball_rounded,
+                    color: palette.tealText,
+                    backgroundColor: palette.tealPastel,
+                  ),
+                  title: Text(
+                    item.name,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
                   subtitle: Text(
                     '${item.category} • Available: ${item.availableQuantity}/${item.quantity} • ${item.condition}',
                   ),
                   trailing: StatusChip(
                     label: item.status,
-                    color: item.availableQuantity > 0
-                        ? Colors.green
-                        : Colors.orange,
+                    color: available ? palette.green : palette.orange,
+                    backgroundColor:
+                        available ? palette.greenPastel : palette.orangePastel,
+                    textColor:
+                        available ? palette.greenText : palette.orangeText,
                   ),
-                  onTap: () =>
-                      context.push('/equipment/${item.equipmentId}'),
                 ),
               );
             },
