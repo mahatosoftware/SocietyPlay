@@ -33,11 +33,19 @@ Future<void> _copyMatchId(BuildContext context, String matchId) async {
   }
 }
 
-class MatchListScreen extends ConsumerWidget {
+class MatchListScreen extends ConsumerStatefulWidget {
   const MatchListScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MatchListScreen> createState() => _MatchListScreenState();
+}
+
+class _MatchListScreenState extends ConsumerState<MatchListScreen> {
+  static const List<int> _filterOptions = [7, 30, 90, 365];
+  int _selectedDays = 30;
+
+  @override
+  Widget build(BuildContext context) {
     final matchesAsync = ref.watch(matchesProvider);
     final role = ref.watch(currentCommunityRoleProvider);
     final playGroups = ref.watch(playGroupsProvider).valueOrNull ?? const [];
@@ -68,25 +76,52 @@ class MatchListScreen extends ConsumerWidget {
         value: matchesAsync,
         onRetry: () => ref.invalidate(matchesProvider),
         data: (list) {
-          if (list.isEmpty) {
-            return EmptyStateWidget(
-              icon: Icons.sports_cricket_rounded,
-              secondaryIcon: Icons.emoji_events_rounded,
-              accentColor: context.palette.green,
-              title: 'No Matches Scheduled',
-              subtitle: 'Schedule a match for your society or play group.',
-              actionLabel: canCreate ? 'Schedule Match' : null,
-              onAction: canCreate ? () => context.push('/games/create') : null,
-            );
-          }
+          final now = DateTime.now();
+          final filtered = list
+              .where((m) => m.isWithinNextDays(_selectedDays, now: now))
+              .toList();
           final palette = context.palette;
           final theme = Theme.of(context);
-          return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
-            itemCount: list.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 12),
-            itemBuilder: (ctx, i) {
-              final m = list[i];
+
+          return Column(
+            children: [
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Row(
+                  children: _filterOptions.map((days) {
+                    final selected = _selectedDays == days;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text('Next $days days'),
+                        selected: selected,
+                        onSelected: (_) => setState(() => _selectedDays = days),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+              Expanded(
+                child: filtered.isEmpty
+                    ? EmptyStateWidget(
+                        icon: Icons.sports_cricket_rounded,
+                        secondaryIcon: Icons.emoji_events_rounded,
+                        accentColor: palette.green,
+                        title: 'No Matches in Next $_selectedDays Days',
+                        subtitle:
+                            'Try a wider date range or schedule a match for your society or play group.',
+                        actionLabel: canCreate ? 'Schedule Match' : null,
+                        onAction: canCreate
+                            ? () => context.push('/games/create')
+                            : null,
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 12),
+                        itemBuilder: (ctx, i) {
+                          final m = filtered[i];
               final isOpenToAll = m.groupId.isEmpty || m.groupId == 'general';
               final scopeText = isOpenToAll
                   ? 'Open to All'
@@ -211,6 +246,9 @@ class MatchListScreen extends ConsumerWidget {
                 ),
               );
             },
+          ),
+              ),
+            ],
           );
         },
       ),
@@ -365,7 +403,7 @@ class _CreateMatchScreenState extends ConsumerState<CreateMatchScreen> {
                     context: context,
                     initialDate: _date,
                     firstDate: DateTime.now(),
-                    lastDate: DateTime.now().add(const Duration(days: 180)),
+                    lastDate: DateTime.now().add(const Duration(days: 365)),
                   );
                   if (picked != null && mounted) setState(() => _date = picked);
                 },

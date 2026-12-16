@@ -89,11 +89,20 @@ rules_version = '2';
 //
 // 13. Collection: societies/{communityId}/equipment/{equipmentId}
 //     Fields: groupId, name, category, description, quantity, availableQuantity,
-//             condition, ownershipType, purchaseId, createdBy, status
+//             totalQuantity, collectionGraceMinutes, condition, ownershipType,
+//             purchaseId, createdBy, status, updatedAt
+//
+// 13a. Collection: societies/{communityId}/equipment/{equipmentId}/control/{controlId}
+//      Fields: equipmentId, totalQuantity, version, activeAllocationCount,
+//              lastTransactionId, updatedAt
 //
 // 14. Collection: societies/{communityId}/equipment/{equipmentId}/transactions/{transactionId}
-//     Fields: transactionId, userId, displayName, transactionType, quantity, reservedFrom,
-//             reservedUntil, returnedAt, notes, status, createdAt
+//     Fields: transactionId, equipmentId, userId, displayName, transactionType,
+//             quantity, startAt, endAt, expectedReturnAt, reservedFrom,
+//             reservedUntil, borrowedAt, collectedAt, collectionDeadlineAt,
+//             returnedAt, cancelledAt, cancelledBy, cancellationReason,
+//             collectedBy, returnedBy, notes, status, createdAt, updatedAt,
+//             migratedFromLegacy
 //
 // =============================================================================
 
@@ -385,7 +394,7 @@ service cloud.firestore {
         (!('approvalMode' in data) || data.approvalMode == null ||
           data.approvalMode in ['adminApproval', 'autoApprove', 'inviteOnly', 'openJoin', 'open']) &&
         data.memberCount is int && data.memberCount >= 0 &&
-        isValidOptionalList('blocks', 100) &&
+        isValidOptionalList('blocks', 250) &&
         isValidOptionalMap('settings', 30) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -638,8 +647,9 @@ service cloud.firestore {
     function isValidEquipment(data) {
       return hasOnlyAllowedFields([
           'groupId', 'name', 'category', 'description', 'quantity',
-          'availableQuantity', 'condition', 'ownershipType',
-          'purchaseId', 'createdBy', 'status'
+          'availableQuantity', 'totalQuantity', 'collectionGraceMinutes',
+          'condition', 'ownershipType', 'purchaseId', 'createdBy', 'status',
+          'updatedAt'
         ]) &&
         hasRequiredFields([
           'name', 'category', 'quantity', 'availableQuantity',
@@ -652,6 +662,10 @@ service cloud.firestore {
         data.quantity is int && data.quantity >= 0 && data.quantity <= 10000 &&
         data.availableQuantity is int && data.availableQuantity >= 0 &&
         data.availableQuantity <= data.quantity &&
+        (!('totalQuantity' in data) || data.totalQuantity == null ||
+          (data.totalQuantity is int && data.totalQuantity >= 0 && data.totalQuantity <= 10000)) &&
+        (!('collectionGraceMinutes' in data) || data.collectionGraceMinutes == null ||
+          (data.collectionGraceMinutes is int && data.collectionGraceMinutes >= 1 && data.collectionGraceMinutes <= 1440)) &&
         data.condition in ['new', 'good', 'fair', 'poor', 'damaged'] &&
         data.ownershipType in ['society', 'group', 'sharedPurchase', 'donated'] &&
         isValidOptionalString('purchaseId', 0, 128) &&
@@ -659,33 +673,55 @@ service cloud.firestore {
         data.status in [
           'available', 'active', 'borrowed', 'reserved', 'inUse',
           'maintenance', 'retired', 'lost', 'unavailable'
-        ];
+        ] &&
+        isValidOptionalTimestamp('updatedAt');
     }
 
     function isValidEquipmentTransaction(data) {
       return hasOnlyAllowedFields([
-          'transactionId', 'userId', 'displayName', 'transactionType', 'quantity',
-          'reservedFrom', 'reservedUntil', 'returnedAt', 'notes',
-          'status', 'createdAt'
+          'transactionId', 'equipmentId', 'userId', 'displayName',
+          'transactionType', 'quantity', 'startAt', 'endAt', 'expectedReturnAt',
+          'reservedFrom', 'reservedUntil', 'borrowedAt', 'collectedAt',
+          'collectionDeadlineAt', 'returnedAt', 'cancelledAt', 'cancelledBy',
+          'cancellationReason', 'collectedBy', 'returnedBy', 'notes',
+          'status', 'createdAt', 'updatedAt', 'migratedFromLegacy'
         ]) &&
         hasRequiredFields([
-          'userId', 'displayName', 'transactionType', 'quantity',
-          'reservedFrom', 'reservedUntil', 'status'
+          'userId', 'displayName', 'transactionType', 'quantity', 'status'
         ]) &&
+        (('startAt' in data && data.startAt is timestamp &&
+          'endAt' in data && data.endAt is timestamp) ||
+         ('reservedFrom' in data && data.reservedFrom is timestamp &&
+          'reservedUntil' in data && data.reservedUntil is timestamp)) &&
         isValidOptionalString('transactionId', 1, 128) &&
+        isValidOptionalString('equipmentId', 1, 128) &&
         validStringLength('userId', 1, 128) &&
         validStringLength('displayName', 1, 80) &&
         data.transactionType in ['borrow', 'reserve', 'return', 'maintenance'] &&
         data.quantity is int && data.quantity >= 1 && data.quantity <= 1000 &&
-        data.reservedFrom is timestamp &&
-        data.reservedUntil is timestamp &&
+        isValidOptionalTimestamp('startAt') &&
+        isValidOptionalTimestamp('endAt') &&
+        isValidOptionalTimestamp('expectedReturnAt') &&
+        isValidOptionalTimestamp('reservedFrom') &&
+        isValidOptionalTimestamp('reservedUntil') &&
+        isValidOptionalTimestamp('borrowedAt') &&
+        isValidOptionalTimestamp('collectedAt') &&
+        isValidOptionalTimestamp('collectionDeadlineAt') &&
         isValidOptionalTimestamp('returnedAt') &&
+        isValidOptionalTimestamp('cancelledAt') &&
+        isValidOptionalString('cancelledBy', 0, 128) &&
+        isValidOptionalString('cancellationReason', 0, 500) &&
+        isValidOptionalString('collectedBy', 0, 128) &&
+        isValidOptionalString('returnedBy', 0, 128) &&
         isValidOptionalString('notes', 0, 1000) &&
         data.status in [
-          'active', 'pending', 'approved', 'borrowed',
-          'returned', 'completed', 'cancelled', 'overdue'
+          'reserved', 'borrowed', 'returned', 'cancelled', 'expired',
+          'overdue', 'active', 'pending', 'approved', 'completed'
         ] &&
-        isValidOptionalTimestamp('createdAt');
+        isValidOptionalTimestamp('createdAt') &&
+        isValidOptionalTimestamp('updatedAt') &&
+        (!('migratedFromLegacy' in data) || data.migratedFromLegacy == null ||
+          data.migratedFromLegacy is bool);
     }
 
     // =========================================================================
@@ -1025,9 +1061,30 @@ service cloud.firestore {
           areImmutableFieldsUnchanged(['createdBy']) && (
             isCommunityStaff(communityId) ||
             (isActiveMember(communityId) &&
-             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['availableQuantity', 'status']))
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['availableQuantity', 'status', 'updatedAt']))
           );
         allow delete: if false;
+
+        // 13a. societies/{communityId}/equipment/{equipmentId}/control/{controlId}
+        match /control/{controlId} {
+          allow read: if isActiveMember(communityId);
+          allow create, update: if isActiveMember(communityId) &&
+            controlId == 'inventory' &&
+            request.resource.data.keys().hasOnly([
+              'equipmentId', 'totalQuantity', 'version',
+              'activeAllocationCount', 'lastTransactionId', 'updatedAt'
+            ]) &&
+            request.resource.data.equipmentId == equipmentId &&
+            request.resource.data.totalQuantity is int &&
+            request.resource.data.totalQuantity >= 0 &&
+            request.resource.data.version is int &&
+            request.resource.data.version >= 0 &&
+            request.resource.data.activeAllocationCount is int &&
+            request.resource.data.activeAllocationCount >= 0 &&
+            isValidOptionalString('lastTransactionId', 0, 128) &&
+            isValidOptionalTimestamp('updatedAt');
+          allow delete: if false;
+        }
 
         // 14. societies/{communityId}/equipment/{equipmentId}/transactions/{transactionId}
         match /transactions/{transactionId} {
@@ -1035,12 +1092,12 @@ service cloud.firestore {
           allow create: if isActiveMember(communityId) &&
             request.resource.data.userId == request.auth.uid &&
             isValidEquipmentTransaction(request.resource.data);
-          allow update: if isValidEquipmentTransaction(request.resource.data) &&
-            areImmutableFieldsUnchanged(['userId', 'transactionType', 'quantity', 'reservedFrom', 'createdAt']) && (
-              isCommunityStaff(communityId) ||
-              (isActiveMember(communityId) &&
-               resource.data.userId == request.auth.uid)
-            );
+          allow update: if isValidEquipmentTransaction(request.resource.data) && (
+            isCommunityStaff(communityId) ||
+            (isActiveMember(communityId) &&
+             resource.data.userId == request.auth.uid &&
+             areImmutableFieldsUnchanged(['userId', 'transactionType', 'quantity', 'createdAt']))
+          );
           allow delete: if false;
         }
       }

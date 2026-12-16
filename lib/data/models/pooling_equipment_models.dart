@@ -213,13 +213,15 @@ class EquipmentItem {
     required this.name,
     required this.category,
     this.description = '',
-    required this.quantity,
+    required this.totalQuantity,
     required this.availableQuantity,
     required this.condition,
     required this.ownershipType,
     this.purchaseId,
     required this.createdBy,
     required this.status,
+    this.collectionGraceMinutes = 30,
+    this.updatedAt,
   });
 
   final String equipmentId;
@@ -228,19 +230,34 @@ class EquipmentItem {
   final String name;
   final String category;
   final String description;
-  final int quantity;
+
+  /// Source-of-truth total inventory count for this equipment.
+  final int totalQuantity;
+
+  /// Legacy alias kept for backward compatibility with existing UI/tests.
+  int get quantity => totalQuantity;
+
+  /// Cached/legacy field; live availability is computed by
+  /// [EquipmentAvailabilityEngine].
   final int availableQuantity;
   final String condition;
   final String ownershipType;
   final String? purchaseId;
   final String createdBy;
   final String status;
+  final int collectionGraceMinutes;
+  final DateTime? updatedAt;
+
+  bool get isUnderMaintenance => status == 'maintenance';
 
   factory EquipmentItem.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> doc,
     String communityId,
   ) {
     final data = doc.data() ?? {};
+    final total = (data['totalQuantity'] as num?)?.toInt() ??
+        (data['quantity'] as num?)?.toInt() ??
+        1;
     return EquipmentItem(
       equipmentId: doc.id,
       communityId: communityId,
@@ -248,13 +265,52 @@ class EquipmentItem {
       name: data['name'] as String? ?? '',
       category: data['category'] as String? ?? 'Other',
       description: data['description'] as String? ?? '',
-      quantity: (data['quantity'] as num?)?.toInt() ?? 1,
-      availableQuantity: (data['availableQuantity'] as num?)?.toInt() ?? 1,
+      totalQuantity: total,
+      availableQuantity:
+          (data['availableQuantity'] as num?)?.toInt() ?? total,
       condition: data['condition'] as String? ?? 'good',
       ownershipType: data['ownershipType'] as String? ?? 'society',
       purchaseId: data['purchaseId'] as String?,
       createdBy: data['createdBy'] as String? ?? '',
       status: data['status'] as String? ?? 'available',
+      collectionGraceMinutes:
+          (data['collectionGraceMinutes'] as num?)?.toInt() ?? 30,
+      updatedAt: (data['updatedAt'] as Timestamp?)?.toDate().toUtc(),
+    );
+  }
+}
+
+/// Equipment-level inventory control document used to serialize concurrent
+/// allocation requests inside Firestore transactions.
+class EquipmentInventoryControl {
+  const EquipmentInventoryControl({
+    required this.equipmentId,
+    required this.totalQuantity,
+    required this.version,
+    required this.activeAllocationCount,
+    this.lastTransactionId,
+    this.updatedAt,
+  });
+
+  final String equipmentId;
+  final int totalQuantity;
+  final int version;
+  final int activeAllocationCount;
+  final String? lastTransactionId;
+  final DateTime? updatedAt;
+
+  factory EquipmentInventoryControl.fromFirestore(
+    DocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
+    final data = doc.data() ?? {};
+    return EquipmentInventoryControl(
+      equipmentId: data['equipmentId'] as String? ?? doc.id,
+      totalQuantity: (data['totalQuantity'] as num?)?.toInt() ?? 0,
+      version: (data['version'] as num?)?.toInt() ?? 0,
+      activeAllocationCount:
+          (data['activeAllocationCount'] as num?)?.toInt() ?? 0,
+      lastTransactionId: data['lastTransactionId'] as String?,
+      updatedAt: (data['updatedAt'] as Timestamp?)?.toDate().toUtc(),
     );
   }
 }
@@ -262,45 +318,124 @@ class EquipmentItem {
 class EquipmentTransaction {
   const EquipmentTransaction({
     required this.transactionId,
+    this.equipmentId = '',
     required this.userId,
     required this.displayName,
     required this.transactionType,
     required this.quantity,
-    required this.reservedFrom,
-    required this.reservedUntil,
+    required this.startAt,
+    required this.endAt,
+    DateTime? expectedReturnAt,
+    this.borrowedAt,
+    this.collectedAt,
     this.returnedAt,
+    this.collectionDeadlineAt,
+    this.cancelledAt,
+    this.cancelledBy,
+    this.cancellationReason,
+    this.collectedBy,
+    this.returnedBy,
+    this.createdAt,
+    this.updatedAt,
     this.notes = '',
     required this.status,
-  });
+    this.migratedFromLegacy = false,
+  }) : expectedReturnAt = expectedReturnAt ?? endAt;
 
   final String transactionId;
+  final String equipmentId;
   final String userId;
   final String displayName;
-  final String transactionType;
+  final String transactionType; // 'reserve' | 'borrow'
   final int quantity;
-  final DateTime reservedFrom;
-  final DateTime reservedUntil;
+  final DateTime startAt;
+  final DateTime endAt;
+  final DateTime expectedReturnAt;
+  final DateTime? borrowedAt;
+  final DateTime? collectedAt;
   final DateTime? returnedAt;
+  final DateTime? collectionDeadlineAt;
+  final DateTime? cancelledAt;
+  final String? cancelledBy;
+  final String? cancellationReason;
+  final String? collectedBy;
+  final String? returnedBy;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
   final String notes;
-  final String status;
+  final String status; // reserved | borrowed | returned | cancelled | expired | overdue
+  final bool migratedFromLegacy;
+
+  // Backward-compatible getters
+  DateTime get reservedFrom => startAt;
+  DateTime get reservedUntil => endAt;
+
+  bool get isReserved => status == 'reserved';
+  bool get isBorrowed => status == 'borrowed' || status == 'overdue';
+  bool get isReturned => status == 'returned' || status == 'completed';
+  bool get isCancelled => status == 'cancelled';
+  bool get isExpired => status == 'expired';
+
+  bool isOverdueAt([DateTime? now]) {
+    if (status == 'overdue') return true;
+    if (status != 'borrowed') return false;
+    final nowUtc = (now ?? DateTime.now()).toUtc();
+    return nowUtc.isAfter(expectedReturnAt.toUtc());
+  }
+
+  bool isExpiredAt([DateTime? now]) {
+    if (status == 'expired') return true;
+    if (status != 'reserved') return false;
+    final deadline = collectionDeadlineAt?.toUtc();
+    if (deadline == null) return false;
+    return (now ?? DateTime.now()).toUtc().isAfter(deadline);
+  }
 
   factory EquipmentTransaction.fromFirestore(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-  ) {
+    DocumentSnapshot<Map<String, dynamic>> doc, {
+    String? equipmentIdOverride,
+  }) {
     final data = doc.data() ?? {};
+    final start = ((data['startAt'] ?? data['reservedFrom']) as Timestamp?)
+            ?.toDate()
+            .toUtc() ??
+        DateTime.now().toUtc();
+    final end = ((data['endAt'] ?? data['reservedUntil']) as Timestamp?)
+            ?.toDate()
+            .toUtc() ??
+        DateTime.now().toUtc();
+    final expectedReturn =
+        (data['expectedReturnAt'] as Timestamp?)?.toDate().toUtc() ?? end;
+    final equipId = data['equipmentId'] as String? ??
+        equipmentIdOverride ??
+        doc.reference.parent.parent?.id ??
+        '';
+
     return EquipmentTransaction(
       transactionId: doc.id,
+      equipmentId: equipId,
       userId: data['userId'] as String? ?? '',
       displayName: data['displayName'] as String? ?? '',
       transactionType: data['transactionType'] as String? ?? 'reserve',
       quantity: (data['quantity'] as num?)?.toInt() ?? 1,
-      reservedFrom:
-          (data['reservedFrom'] as Timestamp?)?.toDate() ?? DateTime.now(),
-      reservedUntil:
-          (data['reservedUntil'] as Timestamp?)?.toDate() ?? DateTime.now(),
-      returnedAt: (data['returnedAt'] as Timestamp?)?.toDate(),
+      startAt: start,
+      endAt: end,
+      expectedReturnAt: expectedReturn,
+      borrowedAt: (data['borrowedAt'] as Timestamp?)?.toDate().toUtc(),
+      collectedAt: (data['collectedAt'] as Timestamp?)?.toDate().toUtc(),
+      returnedAt: (data['returnedAt'] as Timestamp?)?.toDate().toUtc(),
+      collectionDeadlineAt:
+          (data['collectionDeadlineAt'] as Timestamp?)?.toDate().toUtc(),
+      cancelledAt: (data['cancelledAt'] as Timestamp?)?.toDate().toUtc(),
+      cancelledBy: data['cancelledBy'] as String?,
+      cancellationReason: data['cancellationReason'] as String?,
+      collectedBy: data['collectedBy'] as String?,
+      returnedBy: data['returnedBy'] as String?,
+      createdAt: (data['createdAt'] as Timestamp?)?.toDate().toUtc(),
+      updatedAt: (data['updatedAt'] as Timestamp?)?.toDate().toUtc(),
       notes: data['notes'] as String? ?? '',
       status: data['status'] as String? ?? 'active',
+      migratedFromLegacy: data['migratedFromLegacy'] as bool? ?? false,
     );
   }
 }

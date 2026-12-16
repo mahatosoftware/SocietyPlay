@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:societyplay/core/constants/app_constants.dart';
 import 'package:societyplay/core/errors/app_exception.dart';
+import 'package:societyplay/core/utils/code_generator.dart';
 import 'package:societyplay/data/models/sports_models.dart';
 
 class SportsRepository {
@@ -191,7 +192,12 @@ class SportsRepository {
     required int participantLimit,
   }) async {
     try {
-      final ref = _matchesRef(communityId).doc();
+      var ref = _matchesRef(communityId).doc(CodeGenerator.generateId(length: 7));
+      for (var i = 0; i < 5; i++) {
+        final existing = await ref.get();
+        if (!existing.exists) break;
+        ref = _matchesRef(communityId).doc(CodeGenerator.generateId(length: 7));
+      }
       await ref.set({
         'groupId': groupId,
         'matchName': matchName.trim(),

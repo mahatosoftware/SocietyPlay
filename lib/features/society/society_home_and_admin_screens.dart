@@ -251,7 +251,7 @@ class SocietyHomeScreen extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(height: 10),
-                if (matches.isEmpty)
+                if (matches.where((m) => m.isUpcoming()).isEmpty)
                   SoftCard(
                     backgroundColor: palette.greenPastel.withValues(alpha: 0.6),
                     borderColor: palette.green.withValues(alpha: 0.25),
@@ -276,7 +276,7 @@ class SocietyHomeScreen extends ConsumerWidget {
                     ),
                   )
                 else
-                  ...matches.take(3).map((m) {
+                  ...matches.where((m) => m.isUpcoming()).take(3).map((m) {
                     final tone = AppTheme.toneForSport(context, m.sportType);
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 10),

@@ -284,6 +284,12 @@ final routerProvider = Provider<GoRouter>((ref) {
           path: '/equipment/add',
           builder: (_, _) => _navSafe(const AddEquipmentScreen())),
       GoRoute(
+          path: '/equipment/my',
+          builder: (_, _) => _navSafe(const MyEquipmentScreen())),
+      GoRoute(
+          path: '/equipment/admin',
+          builder: (_, _) => _navSafe(const EquipmentAdminScreen())),
+      GoRoute(
         path: '/equipment/:equipId',
         builder: (_, state) => _navSafe(
           EquipmentDetailsScreen(
@@ -294,6 +300,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/equipment/:equipId/reserve',
         builder: (_, state) => _navSafe(
           ReserveEquipmentScreen(
+              equipmentId: state.pathParameters['equipId']!),
+        ),
+      ),
+      GoRoute(
+        path: '/equipment/:equipId/borrow',
+        builder: (_, state) => _navSafe(
+          BorrowEquipmentScreen(
               equipmentId: state.pathParameters['equipId']!),
         ),
       ),

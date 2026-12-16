@@ -6,11 +6,19 @@ import 'package:societyplay/core/theme/app_theme.dart';
 import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/repositories/providers.dart';
 
-class SplashScreen extends ConsumerWidget {
+class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SplashScreen> createState() => _SplashScreenState();
+}
+
+class _SplashScreenState extends ConsumerState<SplashScreen> {
+  bool _verifyingProfile = false;
+  bool _navigated = false;
+
+  @override
+  Widget build(BuildContext context) {
     final authAsync = ref.watch(authStateProvider);
     final profileAsync = ref.watch(userProfileProvider);
     final membershipsAsync = ref.watch(userMembershipsProvider);
@@ -21,7 +29,7 @@ class SplashScreen extends ConsumerWidget {
 
     // Also trigger on first build if already resolved
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (authAsync.hasValue) {
+      if (mounted && authAsync.hasValue) {
         _redirectIfReady(context, ref);
       }
     });
@@ -130,29 +138,46 @@ class SplashScreen extends ConsumerWidget {
     );
   }
 
-  void _redirectIfReady(BuildContext context, WidgetRef ref) {
-    if (!context.mounted) return;
+  Future<void> _redirectIfReady(BuildContext context, WidgetRef ref) async {
+    if (!context.mounted || _navigated || _verifyingProfile) return;
     final auth = ref.read(authStateProvider);
     if (auth.isLoading || auth.hasError) return;
 
     final user = auth.valueOrNull;
     if (user == null) {
+      _navigated = true;
       context.go('/welcome');
       return;
     }
 
     if (!user.emailVerified &&
         user.providerData.any((p) => p.providerId == 'password')) {
+      _navigated = true;
       context.go('/verify-email');
       return;
     }
 
     final profileState = ref.read(userProfileProvider);
     if (profileState.isLoading || profileState.hasError) return;
-    final profile = profileState.valueOrNull;
-    if (profile == null) {
-      context.go('/complete-profile');
-      return;
+    var profile = profileState.valueOrNull;
+    if (profile == null || profile.userId != user.uid) {
+      // Confirm directly with Firestore before treating the profile as missing,
+      // avoiding stale signed-out provider state on fresh login.
+      _verifyingProfile = true;
+      try {
+        profile = await ref.read(userRepositoryProvider).getProfile(user.uid);
+      } catch (_) {
+        _verifyingProfile = false;
+        return;
+      }
+      _verifyingProfile = false;
+      if (!context.mounted || _navigated) return;
+      if (profile == null) {
+        _navigated = true;
+        context.go('/complete-profile');
+        return;
+      }
+      ref.invalidate(userProfileProvider);
     }
 
     final membershipsState = ref.read(userMembershipsProvider);
@@ -164,12 +189,14 @@ class SplashScreen extends ConsumerWidget {
     final pendingInvite = ref.read(pendingInviteProvider);
     if (pendingInvite != null) {
       ref.read(pendingInviteProvider.notifier).state = null;
+      _navigated = true;
       context.go(
         '/invite?c=${Uri.encodeComponent(pendingInvite.communityId)}&i=${Uri.encodeComponent(pendingInvite.invitationId)}',
       );
       return;
     }
 
+    _navigated = true;
     final activeId = ref.read(activeCommunityIdProvider);
     if (activeId != null) {
       context.go('/home');

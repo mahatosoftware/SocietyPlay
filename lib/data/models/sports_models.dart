@@ -124,6 +124,23 @@ class MatchEvent {
 
   bool get isFull => participants.length >= participantLimit;
 
+  /// Returns true if the match is scheduled for today or a future date.
+  bool isUpcoming({DateTime? now}) {
+    final ref = now ?? DateTime.now();
+    final startOfToday = DateTime(ref.year, ref.month, ref.day);
+    return !scheduledDate.isBefore(startOfToday);
+  }
+
+  /// Returns true if the match is upcoming (not past-due) and scheduled within
+  /// the next [days] days (inclusive).
+  bool isWithinNextDays(int days, {DateTime? now}) {
+    final ref = now ?? DateTime.now();
+    final startOfToday = DateTime(ref.year, ref.month, ref.day);
+    final exclusiveEnd = startOfToday.add(Duration(days: days + 1));
+    return !scheduledDate.isBefore(startOfToday) &&
+        scheduledDate.isBefore(exclusiveEnd);
+  }
+
   String get shareUri => AppConstants.matchUrl(
         communityId: communityId,
         matchId: matchId,

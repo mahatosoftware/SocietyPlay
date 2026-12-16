@@ -587,6 +587,9 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                               defaultExpected: perHead,
                               contributionMode: p.contributionMode,
                               poolTotal: poolTotal,
+                              hasSelectedVendor:
+                                  winningQuote != null ||
+                                  p.selectedQuotationId != null,
                             ),
                             fileName: 'confirmed_participants.png',
                             subject:
@@ -694,6 +697,8 @@ class PurchaseDetailsScreen extends ConsumerWidget {
               else ...[
                 Builder(
                   builder: (context) {
+                    final hasSelectedVendor =
+                        winningQuote != null || p.selectedQuotationId != null;
                     var totalExpected = 0.0;
                     var totalPaid = 0.0;
                     for (final part in confirmedParts) {
@@ -743,23 +748,24 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                                 ),
                               ],
                             ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text('Total Due',
-                                    style:
-                                        Theme.of(context).textTheme.bodySmall),
-                                Text(
-                                  '₹${totalDue.toStringAsFixed(0)}',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    color: totalDue > 0
-                                        ? context.palette.orangeText
-                                        : context.palette.greenText,
+                            if (hasSelectedVendor)
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text('Total Due',
+                                      style:
+                                          Theme.of(context).textTheme.bodySmall),
+                                  Text(
+                                    '₹${totalDue.toStringAsFixed(0)}',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: totalDue > 0
+                                          ? context.palette.orangeText
+                                          : context.palette.greenText,
+                                    ),
                                   ),
-                                ),
-                              ],
-                            ),
+                                ],
+                              ),
                           ],
                         ),
                       ),
@@ -768,6 +774,8 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                 ),
                 const SizedBox(height: 8),
                 ...confirmedParts.map((part) {
+                  final hasSelectedVendor =
+                      winningQuote != null || p.selectedQuotationId != null;
                   final c = contribByUser[part.userId];
                   final expected = _resolveExpected(p, part, c, perHead);
                   final rawPaid = c?.paidAmount ?? 0.0;
@@ -777,8 +785,9 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                       (payStatus == 'paid' || payStatus == 'partiallyPaid')
                           ? rawPaid
                           : 0.0;
-                  final due =
-                      (expected - confirmedPaid).clamp(0.0, double.infinity);
+                  final due = hasSelectedVendor
+                      ? (expected - confirmedPaid).clamp(0.0, double.infinity)
+                      : 0.0;
                   final isCustomUnset =
                       p.contributionMode == 'customContribution' &&
                           expected == 0 &&
@@ -802,9 +811,11 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                             ? 'Marked ₹${rawPaid.toStringAsFixed(0)} (${c?.paymentMethod ?? 'UPI'}) • Awaiting confirmation'
                             : (isVoluntary
                                 ? 'Pledged ₹${expected.toStringAsFixed(0)} • Paid ₹${confirmedPaid.toStringAsFixed(0)}'
-                                : (isCustomUnset
-                                    ? 'Share not set • Paid ₹0'
-                                    : 'Share ₹${expected.toStringAsFixed(0)} • Paid ₹${confirmedPaid.toStringAsFixed(0)} • Due ₹${due.toStringAsFixed(0)}')),
+                                : (!hasSelectedVendor
+                                    ? 'Paid ₹${confirmedPaid.toStringAsFixed(0)} • Awaiting vendor selection'
+                                    : (isCustomUnset
+                                        ? 'Share not set • Paid ₹0'
+                                        : 'Share ₹${expected.toStringAsFixed(0)} • Paid ₹${confirmedPaid.toStringAsFixed(0)} • Due ₹${due.toStringAsFixed(0)}'))),
                       ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -812,19 +823,21 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                           StatusChip(
                             label: isPendingConfirm
                                 ? 'PENDING CONFIRMATION'
-                                : (isCustomUnset
-                                    ? 'UNSET'
-                                    : (due > 0
-                                        ? 'Due ₹${due.toStringAsFixed(0)}'
-                                        : 'PAID')),
-                            color: isCustomUnset
+                                : (!hasSelectedVendor
+                                    ? 'AWAITING VENDOR'
+                                    : (isCustomUnset
+                                        ? 'UNSET'
+                                        : (due > 0
+                                            ? 'Due ₹${due.toStringAsFixed(0)}'
+                                            : 'PAID'))),
+                            color: (!hasSelectedVendor || isCustomUnset)
                                 ? Theme.of(context).colorScheme.outline
                                 : (isPendingConfirm
                                     ? context.palette.orange
                                     : (due == 0
                                         ? context.palette.green
                                         : context.palette.orange)),
-                            backgroundColor: isCustomUnset
+                            backgroundColor: (!hasSelectedVendor || isCustomUnset)
                                 ? Theme.of(context)
                                     .colorScheme
                                     .surfaceContainerHigh
@@ -833,7 +846,7 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                                     : (due == 0
                                         ? context.palette.greenPastel
                                         : context.palette.orangePastel)),
-                            textColor: isCustomUnset
+                            textColor: (!hasSelectedVendor || isCustomUnset)
                                 ? Theme.of(context).colorScheme.onSurfaceVariant
                                 : (isPendingConfirm
                                     ? context.palette.orangeText
@@ -844,7 +857,7 @@ class PurchaseDetailsScreen extends ConsumerWidget {
                           if (isMyRow &&
                               !isTerminal &&
                               !isPendingConfirm &&
-                              (due > 0 ||
+                              ((hasSelectedVendor && due > 0) ||
                                   (isVoluntary && confirmedPaid == 0)))
                             TextButton(
                               onPressed: () => _markPaidDialog(
@@ -1766,6 +1779,7 @@ class _ConfirmedParticipantsShareCard extends StatelessWidget {
     required this.defaultExpected,
     required this.contributionMode,
     required this.poolTotal,
+    required this.hasSelectedVendor,
   });
 
   final String societyName;
@@ -1775,6 +1789,7 @@ class _ConfirmedParticipantsShareCard extends StatelessWidget {
   final double defaultExpected;
   final String contributionMode;
   final double poolTotal;
+  final bool hasSelectedVendor;
 
   @override
   Widget build(BuildContext context) {
@@ -1855,9 +1870,11 @@ class _ConfirmedParticipantsShareCard extends StatelessWidget {
                     Text(
                       isVoluntary
                           ? 'Pledged ₹${expected.toStringAsFixed(0)} • Paid ₹${paid.toStringAsFixed(0)}'
-                          : (due > 0
-                              ? 'Paid ₹${paid.toStringAsFixed(0)} • Due ₹${due.toStringAsFixed(0)}'
-                              : 'Paid ₹${paid.toStringAsFixed(0)} (Settled)'),
+                          : (!hasSelectedVendor
+                              ? 'Paid ₹${paid.toStringAsFixed(0)}'
+                              : (due > 0
+                                  ? 'Paid ₹${paid.toStringAsFixed(0)} • Due ₹${due.toStringAsFixed(0)}'
+                                  : 'Paid ₹${paid.toStringAsFixed(0)} (Settled)')),
                       style: const TextStyle(
                         color: Colors.black54,
                         fontWeight: FontWeight.w600,

@@ -1,10 +1,13 @@
-import 'dart:math';
+import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:societyplay/core/constants/app_constants.dart';
+import 'package:societyplay/core/constants/role_permissions.dart';
 import 'package:societyplay/core/errors/app_exception.dart';
+import 'package:societyplay/core/utils/code_generator.dart';
 import 'package:societyplay/data/models/pooling_equipment_models.dart';
+import 'package:societyplay/data/services/equipment_availability_engine.dart';
 
 class PoolingEquipmentRepository {
   PoolingEquipmentRepository({
@@ -56,16 +59,6 @@ class PoolingEquipmentRepository {
         );
   }
 
-  static const String _campaignAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
-  String _generateCampaignId({int length = 8}) {
-    final rng = Random.secure();
-    return List.generate(
-      length,
-      (_) => _campaignAlphabet[rng.nextInt(_campaignAlphabet.length)],
-    ).join();
-  }
-
   Future<String> createPurchase({
     required String communityId,
     String groupId = '',
@@ -78,11 +71,11 @@ class PoolingEquipmentRepository {
     DateTime? deadline,
   }) async {
     try {
-      var ref = _purchasesRef(communityId).doc(_generateCampaignId());
+      var ref = _purchasesRef(communityId).doc(CodeGenerator.generateId(length: 8));
       for (var i = 0; i < 5; i++) {
         final existing = await ref.get();
         if (!existing.exists) break;
-        ref = _purchasesRef(communityId).doc(_generateCampaignId());
+        ref = _purchasesRef(communityId).doc(CodeGenerator.generateId(length: 8));
       }
       await ref.set({
         'groupId': groupId,
@@ -549,6 +542,22 @@ class PoolingEquipmentRepository {
     }
   }
 
+  static const List<String> _allocatingStatuses = [
+    'reserved',
+    'borrowed',
+    'overdue',
+    'active',
+  ];
+
+  DocumentReference<Map<String, dynamic>> _inventoryControlRef(
+    String communityId,
+    String equipmentId,
+  ) =>
+      _equipmentRef(communityId)
+          .doc(equipmentId)
+          .collection('control')
+          .doc('inventory');
+
   // Equipment
   Stream<List<EquipmentItem>> watchEquipment(String communityId) {
     return _equipmentRef(communityId).snapshots().map(
@@ -569,37 +578,6 @@ class PoolingEquipmentRepository {
         );
   }
 
-  Future<String> addEquipment({
-    required String communityId,
-    String groupId = '',
-    required String name,
-    required String category,
-    required String description,
-    required int quantity,
-    String condition = 'good',
-    String ownershipType = 'society',
-    required String createdBy,
-  }) async {
-    try {
-      final ref = _equipmentRef(communityId).doc();
-      await ref.set({
-        'groupId': groupId,
-        'name': name.trim(),
-        'category': category,
-        'description': description.trim(),
-        'quantity': quantity,
-        'availableQuantity': quantity,
-        'condition': condition,
-        'ownershipType': ownershipType,
-        'createdBy': createdBy,
-        'status': 'available',
-      });
-      return ref.id;
-    } catch (e) {
-      throw ExceptionMapper.map(e);
-    }
-  }
-
   Stream<List<EquipmentTransaction>> watchEquipmentTransactions(
     String communityId,
     String equipmentId,
@@ -609,10 +587,239 @@ class PoolingEquipmentRepository {
         .collection(AppConstants.transactionsSubcollection)
         .orderBy('createdAt', descending: true)
         .snapshots()
-        .map((snap) =>
-            snap.docs.map(EquipmentTransaction.fromFirestore).toList());
+        .map(
+          (snap) => snap.docs
+              .map(
+                (d) => EquipmentTransaction.fromFirestore(
+                  d,
+                  equipmentIdOverride: equipmentId,
+                ),
+              )
+              .toList(),
+        );
   }
 
+  /// Streams all equipment transactions across a community by combining each
+  /// equipment item's `transactions` subcollection stream.
+  Stream<List<EquipmentTransaction>> watchCommunityEquipmentTransactions(
+    String communityId,
+  ) {
+    return Stream<List<EquipmentTransaction>>.multi((controller) {
+      StreamSubscription<List<EquipmentItem>>? equipSub;
+      final txSubs = <String, StreamSubscription<List<EquipmentTransaction>>>{};
+      final byEquipment = <String, List<EquipmentTransaction>>{};
+
+      void emit() {
+        if (controller.isClosed) return;
+        final combined = byEquipment.values.expand((e) => e).toList()
+          ..sort((a, b) => b.startAt.compareTo(a.startAt));
+        controller.add(combined);
+      }
+
+      equipSub = watchEquipment(communityId).listen(
+        (items) {
+          final currentIds = items.map((e) => e.equipmentId).toSet();
+          final removedIds =
+              txSubs.keys.where((id) => !currentIds.contains(id)).toList();
+          for (final id in removedIds) {
+            txSubs.remove(id)?.cancel();
+            byEquipment.remove(id);
+          }
+
+          if (items.isEmpty) {
+            emit();
+            return;
+          }
+
+          for (final item in items) {
+            if (txSubs.containsKey(item.equipmentId)) continue;
+            txSubs[item.equipmentId] =
+                watchEquipmentTransactions(communityId, item.equipmentId)
+                    .listen(
+              (txs) {
+                byEquipment[item.equipmentId] = txs;
+                emit();
+              },
+              onError: controller.addError,
+            );
+          }
+        },
+        onError: controller.addError,
+      );
+
+      controller.onCancel = () async {
+        await equipSub?.cancel();
+        for (final sub in txSubs.values) {
+          await sub.cancel();
+        }
+      };
+    });
+  }
+
+  Future<String> addEquipment({
+    required String communityId,
+    String groupId = '',
+    required String name,
+    required String category,
+    required String description,
+    required int quantity,
+    String condition = 'good',
+    String ownershipType = 'society',
+    int collectionGraceMinutes = 30,
+    required String createdBy,
+  }) async {
+    try {
+      final ref = _equipmentRef(communityId).doc();
+      final controlRef = _inventoryControlRef(communityId, ref.id);
+      final now = FieldValue.serverTimestamp();
+      final batch = _firestore.batch();
+      batch.set(ref, {
+        'groupId': groupId,
+        'name': name.trim(),
+        'category': category,
+        'description': description.trim(),
+        'totalQuantity': quantity,
+        'quantity': quantity,
+        'availableQuantity': quantity,
+        'condition': condition,
+        'ownershipType': ownershipType,
+        'collectionGraceMinutes': collectionGraceMinutes,
+        'createdBy': createdBy,
+        'status': 'available',
+        'updatedAt': now,
+      });
+      batch.set(controlRef, {
+        'equipmentId': ref.id,
+        'totalQuantity': quantity,
+        'version': 0,
+        'activeAllocationCount': 0,
+        'lastTransactionId': null,
+        'updatedAt': now,
+      });
+      await batch.commit();
+      return ref.id;
+    } catch (e) {
+      throw ExceptionMapper.map(e);
+    }
+  }
+
+  Future<void> setEquipmentMaintenance({
+    required String communityId,
+    required String equipmentId,
+    required bool inMaintenance,
+  }) async {
+    try {
+      await _requireStaffMember(communityId);
+      await _equipmentRef(communityId).doc(equipmentId).update({
+        'status': inMaintenance ? 'maintenance' : 'available',
+        if (!inMaintenance) 'condition': 'good',
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      throw ExceptionMapper.map(e);
+    }
+  }
+
+  Future<EquipmentAvailabilityResult> checkAvailability({
+    required String communityId,
+    required String equipmentId,
+    required DateTime requestedStartAt,
+    required DateTime requestedEndAt,
+    int requestedQuantity = 1,
+  }) async {
+    try {
+      final equipSnap =
+          await _equipmentRef(communityId).doc(equipmentId).get();
+      if (!equipSnap.exists) {
+        throw AppException('Equipment not found.');
+      }
+      final equipment = EquipmentItem.fromFirestore(equipSnap, communityId);
+      final activeSnap = await _equipmentRef(communityId)
+          .doc(equipmentId)
+          .collection(AppConstants.transactionsSubcollection)
+          .where('status', whereIn: _allocatingStatuses)
+          .get();
+      final txs = activeSnap.docs
+          .map(
+            (d) => EquipmentTransaction.fromFirestore(
+              d,
+              equipmentIdOverride: equipmentId,
+            ),
+          )
+          .toList();
+
+      return EquipmentAvailabilityEngine.calculate(
+        equipment: equipment,
+        transactions: txs,
+        requestedStartAt: requestedStartAt,
+        requestedEndAt: requestedEndAt,
+        requestedQuantity: requestedQuantity,
+      );
+    } catch (e) {
+      throw ExceptionMapper.map(e);
+    }
+  }
+
+  /// Reserves equipment for a future date and time window (`status: 'reserved'`).
+  Future<String> reserveEquipment({
+    required String communityId,
+    required String equipmentId,
+    required int quantity,
+    required DateTime startAt,
+    required Duration duration,
+    String notes = '',
+  }) async {
+    final startUtc = startAt.toUtc();
+    final nowUtc = DateTime.now().toUtc();
+    if (startUtc.isBefore(nowUtc.subtract(const Duration(minutes: 1)))) {
+      throw AppException('Reservation start time must be in the future.');
+    }
+    if (duration <= Duration.zero) {
+      throw AppException('Duration must be greater than zero.');
+    }
+    if (quantity < 1) {
+      throw AppException('Quantity must be at least 1.');
+    }
+
+    return _createAtomicBooking(
+      communityId: communityId,
+      equipmentId: equipmentId,
+      transactionType: 'reserve',
+      quantity: quantity,
+      startAtUtc: startUtc,
+      endAtUtc: startUtc.add(duration),
+      notes: notes,
+    );
+  }
+
+  /// Immediately borrows equipment (`status: 'borrowed'`) starting now.
+  Future<String> borrowEquipment({
+    required String communityId,
+    required String equipmentId,
+    required int quantity,
+    required Duration duration,
+    String notes = '',
+  }) async {
+    if (duration <= Duration.zero) {
+      throw AppException('Duration must be greater than zero.');
+    }
+    if (quantity < 1) {
+      throw AppException('Quantity must be at least 1.');
+    }
+    final nowUtc = DateTime.now().toUtc();
+    return _createAtomicBooking(
+      communityId: communityId,
+      equipmentId: equipmentId,
+      transactionType: 'borrow',
+      quantity: quantity,
+      startAtUtc: nowUtc,
+      endAtUtc: nowUtc.add(duration),
+      notes: notes,
+    );
+  }
+
+  /// Backward-compatible wrapper that delegates to [reserveEquipment] or
+  /// [borrowEquipment].
   Future<String> reserveOrBorrowEquipment({
     required String communityId,
     required String equipmentId,
@@ -621,12 +828,40 @@ class PoolingEquipmentRepository {
     required DateTime reservedFrom,
     required DateTime reservedUntil,
     String notes = '',
+  }) {
+    final duration = reservedUntil.difference(reservedFrom);
+    if (transactionType == 'borrow') {
+      return borrowEquipment(
+        communityId: communityId,
+        equipmentId: equipmentId,
+        quantity: quantity,
+        duration: duration,
+        notes: notes,
+      );
+    }
+    return reserveEquipment(
+      communityId: communityId,
+      equipmentId: equipmentId,
+      quantity: quantity,
+      startAt: reservedFrom,
+      duration: duration,
+      notes: notes,
+    );
+  }
+
+  Future<String> _createAtomicBooking({
+    required String communityId,
+    required String equipmentId,
+    required String transactionType,
+    required int quantity,
+    required DateTime startAtUtc,
+    required DateTime endAtUtc,
+    required String notes,
   }) async {
     try {
       final uid = _auth.currentUser?.uid;
       if (uid == null) throw AppException('Authentication required.');
 
-      final equipRef = _equipmentRef(communityId).doc(equipmentId);
       final memberSnap = await _firestore
           .collection(AppConstants.societiesCollection)
           .doc(communityId)
@@ -634,60 +869,129 @@ class PoolingEquipmentRepository {
           .doc(uid)
           .get();
       if (!memberSnap.exists) throw AppException('Membership not found.');
+      final memberData = memberSnap.data()!;
+      if (memberData['membershipStatus'] != 'active') {
+        throw AppException('Active community membership required.');
+      }
 
-      final activeTxSnap = await equipRef
+      final equipRef = _equipmentRef(communityId).doc(equipmentId);
+      final controlRef = _inventoryControlRef(communityId, equipmentId);
+      final activeTxQuery = equipRef
           .collection(AppConstants.transactionsSubcollection)
-          .where('status', isEqualTo: 'active')
-          .get();
+          .where('status', whereIn: _allocatingStatuses);
 
       return await _firestore.runTransaction((tx) async {
         final equipSnap = await tx.get(equipRef);
         if (!equipSnap.exists) throw AppException('Equipment not found.');
-        final equip = equipSnap.data()!;
+        final equipment = EquipmentItem.fromFirestore(equipSnap, communityId);
 
-        var overlappingQty = 0;
-        final reqFromMs = reservedFrom.millisecondsSinceEpoch;
-        final reqUntilMs = reservedUntil.millisecondsSinceEpoch;
-        for (final doc in activeTxSnap.docs) {
-          final t = doc.data();
-          final from = (t['reservedFrom'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
-          final until = (t['reservedUntil'] as Timestamp?)?.millisecondsSinceEpoch ??
-              0x7fffffffffffffff;
-          if (reqFromMs < until && reqUntilMs > from) {
-            overlappingQty += (t['quantity'] as num?)?.toInt() ?? 1;
-          }
-        }
+        final controlSnap = await tx.get(controlRef);
+        final currentVersion = controlSnap.exists
+            ? ((controlSnap.data()?['version'] as num?)?.toInt() ?? 0)
+            : 0;
 
-        final totalQty = (equip['quantity'] as num?)?.toInt() ?? 0;
-        if (overlappingQty + quantity > totalQty) {
+        // Note: Client SDK transactions do not support query reads, so we read
+        // active transactions immediately before/during the transaction and
+        // serialize concurrent mutations via the `control/inventory` document.
+        final activeTxSnap = await activeTxQuery.get();
+        final activeTxs = activeTxSnap.docs
+            .map(
+              (d) => EquipmentTransaction.fromFirestore(
+                d,
+                equipmentIdOverride: equipmentId,
+              ),
+            )
+            .toList();
+
+        final nowUtc = DateTime.now().toUtc();
+        final availability = EquipmentAvailabilityEngine.calculate(
+          equipment: equipment,
+          transactions: activeTxs,
+          requestedStartAt: startAtUtc,
+          requestedEndAt: endAtUtc,
+          requestedQuantity: quantity,
+          now: nowUtc,
+        );
+
+        if (!availability.isAvailable) {
           throw AppException(
-            'Equipment is already reserved or borrowed for the selected time window.',
+            availability.unavailableReason ??
+                'Insufficient equipment quantity available.',
           );
         }
 
         final newTxRef =
             equipRef.collection(AppConstants.transactionsSubcollection).doc();
+        final startTs = Timestamp.fromDate(startAtUtc);
+        final endTs = Timestamp.fromDate(endAtUtc);
+        final nowTs = Timestamp.fromDate(nowUtc);
+        final isBorrow = transactionType == 'borrow';
+        final deadlineTs = isBorrow
+            ? null
+            : Timestamp.fromDate(
+                startAtUtc.add(
+                  Duration(minutes: equipment.collectionGraceMinutes),
+                ),
+              );
+
         tx.set(newTxRef, {
           'transactionId': newTxRef.id,
+          'equipmentId': equipmentId,
           'userId': uid,
-          'displayName': memberSnap.data()?['displayName'] ?? '',
+          'displayName': memberData['displayName'] ?? '',
           'transactionType': transactionType,
+          'status': isBorrow ? 'borrowed' : 'reserved',
           'quantity': quantity,
-          'reservedFrom': Timestamp.fromDate(reservedFrom),
-          'reservedUntil': Timestamp.fromDate(reservedUntil),
+          'startAt': startTs,
+          'endAt': endTs,
+          'expectedReturnAt': endTs,
+          'reservedFrom': startTs,
+          'reservedUntil': endTs,
+          'borrowedAt': isBorrow ? nowTs : null,
+          'collectedAt': isBorrow ? nowTs : null,
           'returnedAt': null,
+          'collectionDeadlineAt': deadlineTs,
+          'cancelledAt': null,
+          'cancelledBy': null,
+          'cancellationReason': null,
+          'collectedBy': isBorrow ? uid : null,
+          'returnedBy': null,
           'notes': notes.trim(),
-          'status': 'active',
           'createdAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
         });
 
-        final newAvailable =
-            (totalQty - (overlappingQty + quantity)).clamp(0, totalQty);
+        final activeCount = activeTxs
+                .where(
+                  (t) => EquipmentAvailabilityEngine.isAllocatingTransaction(
+                    t,
+                    now: nowUtc,
+                  ),
+                )
+                .fold<int>(0, (total, t) => total + t.quantity) +
+            quantity;
+
+        tx.set(controlRef, {
+          'equipmentId': equipmentId,
+          'totalQuantity': equipment.totalQuantity,
+          'version': currentVersion + 1,
+          'activeAllocationCount': activeCount,
+          'lastTransactionId': newTxRef.id,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+
+        // Keep legacy summary fields synchronized for immediate list display.
+        final currentAvail = isBorrow
+            ? (availability.availableQuantity - quantity)
+                .clamp(0, equipment.totalQuantity)
+            : EquipmentAvailabilityEngine.currentAvailableQuantity(
+                equipment: equipment,
+                transactions: activeTxs,
+                now: nowUtc,
+              );
         tx.update(equipRef, {
-          'availableQuantity': newAvailable,
-          'status': newAvailable == 0
-              ? (transactionType == 'borrow' ? 'borrowed' : 'reserved')
-              : 'available',
+          'availableQuantity': currentAvail,
+          'updatedAt': FieldValue.serverTimestamp(),
         });
 
         return newTxRef.id;
@@ -697,6 +1001,190 @@ class PoolingEquipmentRepository {
     }
   }
 
+  /// Staff-only: transitions a `reserved` transaction to `borrowed` and records
+  /// actual collection time.
+  Future<void> collectReservation({
+    required String communityId,
+    required String equipmentId,
+    required String transactionId,
+  }) async {
+    try {
+      final actor = await _requireStaffMember(communityId);
+      final equipRef = _equipmentRef(communityId).doc(equipmentId);
+      final controlRef = _inventoryControlRef(communityId, equipmentId);
+      final txRef = equipRef
+          .collection(AppConstants.transactionsSubcollection)
+          .doc(transactionId);
+
+      await _firestore.runTransaction((tx) async {
+        final [equipSnap, controlSnap, txSnap] = await Future.wait([
+          tx.get(equipRef),
+          tx.get(controlRef),
+          tx.get(txRef),
+        ]);
+        if (!equipSnap.exists || !txSnap.exists) {
+          throw AppException('Equipment or reservation not found.');
+        }
+
+        final equipment = EquipmentItem.fromFirestore(equipSnap, communityId);
+        final transaction = EquipmentTransaction.fromFirestore(
+          txSnap,
+          equipmentIdOverride: equipmentId,
+        );
+        if (transaction.status != 'reserved') {
+          throw AppException(
+            'Only reserved transactions can be marked as collected.',
+          );
+        }
+
+        final nowUtc = DateTime.now().toUtc();
+        final deadline = transaction.collectionDeadlineAt?.toUtc();
+        if (deadline != null && nowUtc.isAfter(deadline)) {
+          throw AppException(
+            'Reservation has expired past the collection grace period.',
+          );
+        }
+
+        final nowTs = Timestamp.fromDate(nowUtc);
+        tx.update(txRef, {
+          'status': 'borrowed',
+          'borrowedAt': nowTs,
+          'collectedAt': nowTs,
+          'collectedBy': actor.uid,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+
+        final currentVersion = controlSnap.exists
+            ? ((controlSnap.data()?['version'] as num?)?.toInt() ?? 0)
+            : 0;
+        final currentActive = controlSnap.exists
+            ? ((controlSnap.data()?['activeAllocationCount'] as num?)?.toInt() ??
+                0)
+            : 0;
+        tx.set(controlRef, {
+          'equipmentId': equipmentId,
+          'totalQuantity': equipment.totalQuantity,
+          'version': currentVersion + 1,
+          'activeAllocationCount': currentActive,
+          'lastTransactionId': transactionId,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      });
+    } catch (e) {
+      throw ExceptionMapper.map(e);
+    }
+  }
+
+  /// Cancels an upcoming `reserved` transaction. Allowed for the reserving
+  /// member or authorized community staff.
+  Future<void> cancelReservation({
+    required String communityId,
+    required String equipmentId,
+    required String transactionId,
+    String reason = '',
+  }) async {
+    try {
+      final actor = await _requireActiveMember(communityId);
+      final equipRef = _equipmentRef(communityId).doc(equipmentId);
+      final controlRef = _inventoryControlRef(communityId, equipmentId);
+      final txRef = equipRef
+          .collection(AppConstants.transactionsSubcollection)
+          .doc(transactionId);
+
+      await _firestore.runTransaction((tx) async {
+        final [equipSnap, controlSnap, txSnap] = await Future.wait([
+          tx.get(equipRef),
+          tx.get(controlRef),
+          tx.get(txRef),
+        ]);
+        if (!equipSnap.exists || !txSnap.exists) {
+          throw AppException('Equipment or reservation not found.');
+        }
+
+        final equipment = EquipmentItem.fromFirestore(equipSnap, communityId);
+        final transaction = EquipmentTransaction.fromFirestore(
+          txSnap,
+          equipmentIdOverride: equipmentId,
+        );
+        if (transaction.userId != actor.uid && !actor.isStaff) {
+          throw AppException('Only the owner or staff can cancel this reservation.');
+        }
+        if (transaction.status != 'reserved') {
+          throw AppException('Only active reservations can be cancelled.');
+        }
+
+        final nowTs = Timestamp.fromDate(DateTime.now().toUtc());
+        tx.update(txRef, {
+          'status': 'cancelled',
+          'cancelledAt': nowTs,
+          'cancelledBy': actor.uid,
+          'cancellationReason': reason.trim(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+
+        final currentVersion = controlSnap.exists
+            ? ((controlSnap.data()?['version'] as num?)?.toInt() ?? 0)
+            : 0;
+        final currentActive = controlSnap.exists
+            ? ((controlSnap.data()?['activeAllocationCount'] as num?)?.toInt() ??
+                0)
+            : 0;
+        tx.set(controlRef, {
+          'equipmentId': equipmentId,
+          'totalQuantity': equipment.totalQuantity,
+          'version': currentVersion + 1,
+          'activeAllocationCount':
+              (currentActive - transaction.quantity).clamp(0, 100000),
+          'lastTransactionId': transactionId,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      });
+    } catch (e) {
+      throw ExceptionMapper.map(e);
+    }
+  }
+
+  /// Marks any `reserved` transactions whose `collectionDeadlineAt` has passed
+  /// as `expired`. Returns the number of expired reservations updated.
+  Future<int> expireStaleReservations({
+    required String communityId,
+    required String equipmentId,
+  }) async {
+    try {
+      final nowUtc = DateTime.now().toUtc();
+      final equipRef = _equipmentRef(communityId).doc(equipmentId);
+      final reservedSnap = await equipRef
+          .collection(AppConstants.transactionsSubcollection)
+          .where('status', isEqualTo: 'reserved')
+          .get();
+
+      var expiredCount = 0;
+      final batch = _firestore.batch();
+      for (final doc in reservedSnap.docs) {
+        final tx = EquipmentTransaction.fromFirestore(
+          doc,
+          equipmentIdOverride: equipmentId,
+        );
+        final deadline = tx.collectionDeadlineAt?.toUtc();
+        if (deadline != null && nowUtc.isAfter(deadline)) {
+          batch.update(doc.reference, {
+            'status': 'expired',
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+          expiredCount++;
+        }
+      }
+      if (expiredCount > 0) {
+        await batch.commit();
+      }
+      return expiredCount;
+    } catch (e) {
+      throw ExceptionMapper.map(e);
+    }
+  }
+
+  /// Common return workflow for both `borrow` and collected `reserve`
+  /// transactions.
   Future<void> returnEquipment({
     required String communityId,
     required String equipmentId,
@@ -705,43 +1193,266 @@ class PoolingEquipmentRepository {
     String notes = '',
   }) async {
     try {
+      final actor = await _requireActiveMember(communityId);
       final equipRef = _equipmentRef(communityId).doc(equipmentId);
+      final controlRef = _inventoryControlRef(communityId, equipmentId);
       final txRef = equipRef
           .collection(AppConstants.transactionsSubcollection)
           .doc(transactionId);
 
+      final activeSnap = await equipRef
+          .collection(AppConstants.transactionsSubcollection)
+          .where('status', whereIn: _allocatingStatuses)
+          .get();
+      final activeTxs = activeSnap.docs
+          .map(
+            (d) => EquipmentTransaction.fromFirestore(
+              d,
+              equipmentIdOverride: equipmentId,
+            ),
+          )
+          .toList();
+
       await _firestore.runTransaction((tx) async {
-        final [equipSnap, txSnap] =
-            await Future.wait([tx.get(equipRef), tx.get(txRef)]);
+        final [equipSnap, controlSnap, txSnap] = await Future.wait([
+          tx.get(equipRef),
+          tx.get(controlRef),
+          tx.get(txRef),
+        ]);
         if (!equipSnap.exists || !txSnap.exists) {
           throw AppException('Equipment or transaction not found.');
         }
-        final txData = txSnap.data()!;
-        if (txData['status'] != 'active') {
-          throw AppException('Transaction is already completed.');
+
+        final transaction = EquipmentTransaction.fromFirestore(
+          txSnap,
+          equipmentIdOverride: equipmentId,
+        );
+        if (transaction.userId != actor.uid && !actor.isStaff) {
+          throw AppException(
+            'Only the borrower or authorized staff can return this equipment.',
+          );
+        }
+        if (transaction.status != 'borrowed' &&
+            transaction.status != 'overdue' &&
+            transaction.status != 'active') {
+          throw AppException(
+            'Only borrowed or overdue equipment can be returned.',
+          );
         }
 
+        final nowUtc = DateTime.now().toUtc();
         tx.update(txRef, {
-          'status': 'completed',
-          'returnedAt': FieldValue.serverTimestamp(),
+          'status': 'returned',
+          'returnedAt': Timestamp.fromDate(nowUtc),
+          'returnedBy': actor.uid,
+          'updatedAt': FieldValue.serverTimestamp(),
           if (notes.trim().isNotEmpty) 'notes': notes.trim(),
         });
 
-        final equip = equipSnap.data()!;
-        final totalQty = (equip['quantity'] as num?)?.toInt() ?? 1;
-        final currentAvail =
-            (equip['availableQuantity'] as num?)?.toInt() ?? 0;
-        final txQty = (txData['quantity'] as num?)?.toInt() ?? 1;
-        final restored = (currentAvail + txQty).clamp(0, totalQty);
+        final equipment = EquipmentItem.fromFirestore(equipSnap, communityId);
+        final remainingActive = activeTxs
+            .where((t) => t.transactionId != transactionId)
+            .toList();
+        final nextAvailable = EquipmentAvailabilityEngine.currentAvailableQuantity(
+          equipment: equipment,
+          transactions: remainingActive,
+          now: nowUtc,
+        );
+
+        final currentVersion = controlSnap.exists
+            ? ((controlSnap.data()?['version'] as num?)?.toInt() ?? 0)
+            : 0;
+        final activeCount = remainingActive
+            .where(
+              (t) => EquipmentAvailabilityEngine.isAllocatingTransaction(
+                t,
+                now: nowUtc,
+              ),
+            )
+            .fold<int>(0, (total, t) => total + t.quantity);
+
+        tx.set(controlRef, {
+          'equipmentId': equipmentId,
+          'totalQuantity': equipment.totalQuantity,
+          'version': currentVersion + 1,
+          'activeAllocationCount': activeCount,
+          'lastTransactionId': transactionId,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
 
         tx.update(equipRef, {
-          'availableQuantity': restored,
-          'condition': reportDamage ? 'damaged' : (equip['condition'] ?? 'good'),
+          'availableQuantity': nextAvailable,
+          'condition': reportDamage ? 'damaged' : equipment.condition,
           'status': reportDamage ? 'maintenance' : 'available',
+          'updatedAt': FieldValue.serverTimestamp(),
         });
       });
     } catch (e) {
       throw ExceptionMapper.map(e);
     }
+  }
+
+  /// Classifies a legacy Firestore transaction record into the new schema
+  /// without silently converting unknown or ambiguous statuses. Returns `null`
+  /// if the record should not be auto-migrated.
+  static Map<String, dynamic>? buildLegacyTransactionMigration({
+    required Map<String, dynamic> data,
+    required String equipmentId,
+    DateTime? now,
+  }) {
+    final status = data['status'] as String?;
+    final type = data['transactionType'] as String?;
+    final nowUtc = (now ?? DateTime.now()).toUtc();
+    final startTs = (data['startAt'] ?? data['reservedFrom']) as Timestamp?;
+    final endTs = (data['endAt'] ?? data['reservedUntil']) as Timestamp?;
+
+    if (startTs == null || endTs == null) {
+      return null;
+    }
+
+    String? targetStatus;
+    if (status == 'completed' || status == 'returned') {
+      targetStatus = 'returned';
+    } else if (status == 'cancelled' || status == 'expired') {
+      targetStatus = status;
+    } else if (status == 'active') {
+      if (type == 'borrow') {
+        targetStatus = 'borrowed';
+      } else if (type == 'reserve') {
+        if (data['collectedAt'] != null) {
+          targetStatus = 'borrowed';
+        } else if (endTs.toDate().toUtc().isBefore(nowUtc)) {
+          targetStatus = 'expired';
+        } else {
+          targetStatus = 'reserved';
+        }
+      } else {
+        return null;
+      }
+    } else if (status == 'reserved' ||
+        status == 'borrowed' ||
+        status == 'overdue') {
+      targetStatus = status;
+    } else {
+      // Unknown or ambiguous status (e.g., 'pending', 'approved', etc.)
+      return null;
+    }
+
+    final updates = <String, dynamic>{
+      'equipmentId': data['equipmentId'] ?? equipmentId,
+      'startAt': startTs,
+      'endAt': endTs,
+      'expectedReturnAt': data['expectedReturnAt'] ?? endTs,
+      'status': targetStatus,
+      'migratedFromLegacy': true,
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+
+    if (targetStatus == 'borrowed') {
+      updates['borrowedAt'] = data['borrowedAt'] ?? startTs;
+      updates['collectedAt'] = data['collectedAt'] ?? startTs;
+    } else if (targetStatus == 'reserved') {
+      updates['collectionDeadlineAt'] = data['collectionDeadlineAt'] ??
+          Timestamp.fromDate(
+            startTs.toDate().toUtc().add(const Duration(minutes: 30)),
+          );
+    }
+
+    return updates;
+  }
+
+  /// Migrates legacy equipment and transaction records in [communityId]
+  /// preserving existing data and skipping ambiguous statuses.
+  Future<({int migrated, int skipped})> migrateLegacyEquipmentData({
+    required String communityId,
+  }) async {
+    try {
+      await _requireStaffMember(communityId);
+      final equipSnap = await _equipmentRef(communityId).get();
+      var migrated = 0;
+      var skipped = 0;
+
+      for (final equipDoc in equipSnap.docs) {
+        final equipData = equipDoc.data();
+        final totalQty = (equipData['totalQuantity'] as num?)?.toInt() ??
+            (equipData['quantity'] as num?)?.toInt() ??
+            1;
+        if (equipData['totalQuantity'] == null) {
+          await equipDoc.reference.update({
+            'totalQuantity': totalQty,
+            'collectionGraceMinutes':
+                equipData['collectionGraceMinutes'] ?? 30,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+
+        final controlRef = _inventoryControlRef(communityId, equipDoc.id);
+        final controlSnap = await controlRef.get();
+        if (!controlSnap.exists) {
+          await controlRef.set({
+            'equipmentId': equipDoc.id,
+            'totalQuantity': totalQty,
+            'version': 0,
+            'activeAllocationCount': 0,
+            'lastTransactionId': null,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+
+        final txSnap = await equipDoc.reference
+            .collection(AppConstants.transactionsSubcollection)
+            .get();
+        for (final txDoc in txSnap.docs) {
+          final txData = txDoc.data();
+          if (txData['migratedFromLegacy'] == true &&
+              txData['startAt'] != null &&
+              txData['endAt'] != null) {
+            continue;
+          }
+          final updates = buildLegacyTransactionMigration(
+            data: txData,
+            equipmentId: equipDoc.id,
+          );
+          if (updates == null) {
+            skipped++;
+            continue;
+          }
+          await txDoc.reference.update(updates);
+          migrated++;
+        }
+      }
+
+      return (migrated: migrated, skipped: skipped);
+    } catch (e) {
+      throw ExceptionMapper.map(e);
+    }
+  }
+
+  Future<({String uid, bool isStaff})> _requireActiveMember(
+    String communityId,
+  ) async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) throw AppException('Authentication required.');
+    final snap = await _firestore
+        .collection(AppConstants.societiesCollection)
+        .doc(communityId)
+        .collection(AppConstants.membersSubcollection)
+        .doc(uid)
+        .get();
+    if (!snap.exists || snap.data()?['membershipStatus'] != 'active') {
+      throw AppException('Active community membership required.');
+    }
+    final role = CommunityRole.fromString(snap.data()?['role'] as String?);
+    return (uid: uid, isStaff: RolePermissions.canManageEquipment(role));
+  }
+
+  Future<({String uid, bool isStaff})> _requireStaffMember(
+    String communityId,
+  ) async {
+    final actor = await _requireActiveMember(communityId);
+    if (!actor.isStaff) {
+      throw AppException('Authorized staff permissions required.');
+    }
+    return actor;
   }
 }

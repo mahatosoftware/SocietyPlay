@@ -44,13 +44,13 @@ final authStateProvider = StreamProvider<User?>(
 
 final userProfileProvider = StreamProvider<UserProfile?>((ref) {
   final user = ref.watch(authStateProvider).valueOrNull;
-  if (user == null) return Stream.value(null);
+  if (user == null) return const Stream.empty();
   return ref.watch(userRepositoryProvider).watchProfile(user.uid);
 });
 
 final userMembershipsProvider = StreamProvider<List<UserMembership>>((ref) {
   final user = ref.watch(authStateProvider).valueOrNull;
-  if (user == null) return Stream.value(const []);
+  if (user == null) return const Stream.empty();
   return ref.watch(userRepositoryProvider).watchUserMemberships(user.uid);
 });
 
@@ -245,4 +245,13 @@ final equipmentTransactionsProvider = StreamProvider.autoDispose
   return ref
       .watch(poolingEquipmentRepositoryProvider)
       .watchEquipmentTransactions(key.communityId, key.itemId);
+});
+
+final communityEquipmentTransactionsProvider =
+    StreamProvider<List<EquipmentTransaction>>((ref) {
+  final id = ref.watch(activeCommunityIdProvider);
+  if (id == null) return const Stream.empty();
+  return ref
+      .watch(poolingEquipmentRepositoryProvider)
+      .watchCommunityEquipmentTransactions(id);
 });
