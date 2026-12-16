@@ -83,7 +83,42 @@ class SplashScreen extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(height: 32),
-                if (authAsync.isLoading ||
+                if (authAsync.hasError ||
+                    profileAsync.hasError ||
+                    membershipsAsync.hasError) ...[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Text(
+                      'Unable to load your profile. '
+                      '${profileAsync.error ?? authAsync.error ?? membershipsAsync.error}',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.error,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: () {
+                          ref.invalidate(authStateProvider);
+                          ref.invalidate(userProfileProvider);
+                          ref.invalidate(userMembershipsProvider);
+                        },
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Retry'),
+                      ),
+                      const SizedBox(width: 12),
+                      OutlinedButton(
+                        onPressed: () =>
+                            ref.read(authRepositoryProvider).signOut(),
+                        child: const Text('Sign Out'),
+                      ),
+                    ],
+                  ),
+                ] else if (authAsync.isLoading ||
                     (authAsync.valueOrNull != null &&
                         (profileAsync.isLoading || membershipsAsync.isLoading)))
                   const CircularProgressIndicator(),
@@ -98,7 +133,7 @@ class SplashScreen extends ConsumerWidget {
   void _redirectIfReady(BuildContext context, WidgetRef ref) {
     if (!context.mounted) return;
     final auth = ref.read(authStateProvider);
-    if (auth.isLoading) return;
+    if (auth.isLoading || auth.hasError) return;
 
     final user = auth.valueOrNull;
     if (user == null) {
@@ -113,7 +148,7 @@ class SplashScreen extends ConsumerWidget {
     }
 
     final profileState = ref.read(userProfileProvider);
-    if (profileState.isLoading) return;
+    if (profileState.isLoading || profileState.hasError) return;
     final profile = profileState.valueOrNull;
     if (profile == null) {
       context.go('/complete-profile');
@@ -121,7 +156,7 @@ class SplashScreen extends ConsumerWidget {
     }
 
     final membershipsState = ref.read(userMembershipsProvider);
-    if (membershipsState.isLoading) return;
+    if (membershipsState.isLoading || membershipsState.hasError) return;
 
     // Register FCM token silently
     ref.read(messagingServiceProvider).registerDeviceToken(user.uid).catchError((_) {});
