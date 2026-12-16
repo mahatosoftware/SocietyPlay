@@ -14,6 +14,12 @@ class AppConstants {
   }) =>
       '$baseUrl/invite?c=$communityId&i=$invitationId';
 
+  static String matchUrl({
+    required String communityId,
+    required String matchId,
+  }) =>
+      '$baseUrl/games/$matchId?c=$communityId';
+
   static bool isInviteUri(Uri? uri) {
     if (uri == null) return false;
     final hasParams =

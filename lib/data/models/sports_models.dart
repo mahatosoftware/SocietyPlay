@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:societyplay/core/constants/app_constants.dart';
 
 class PlayGroup {
   const PlayGroup({
@@ -122,6 +123,23 @@ class MatchEvent {
   final String status;
 
   bool get isFull => participants.length >= participantLimit;
+
+  String get shareUri => AppConstants.matchUrl(
+        communityId: communityId,
+        matchId: matchId,
+      );
+
+  String shareText({String? dateLabel}) {
+    final when = dateLabel != null && dateLabel.isNotEmpty
+        ? '$dateLabel • $startTime - $endTime'
+        : '$startTime - $endTime';
+    return '$matchName ($sportType)\n'
+        'Match ID: $matchId\n'
+        'When: $when\n'
+        'Location: ${location.isEmpty ? 'TBD' : location}\n'
+        'Players: ${participants.length}/$participantLimit\n'
+        'Link: $shareUri';
+  }
 
   factory MatchEvent.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> doc,

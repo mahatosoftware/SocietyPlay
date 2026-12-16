@@ -147,10 +147,12 @@ class InvitationQrCodeScreen extends ConsumerWidget {
             const SizedBox(height: 24),
             FilledButton.icon(
               onPressed: () {
-                Share.share(
-                  'Join ${community.name} on SocietyPlay!\n'
-                  'Code: ${community.code}\n'
-                  'Invite Link: ${inv.shareUri}',
+                SharePlus.instance.share(
+                  ShareParams(
+                    text: 'Join ${community.name} on SocietyPlay!\n'
+                        'Code: ${community.code}\n'
+                        'Invite Link: ${inv.shareUri}',
+                  ),
                 );
               },
               icon: const Icon(Icons.share),

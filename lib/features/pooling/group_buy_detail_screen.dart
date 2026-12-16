@@ -70,16 +70,18 @@ class PurchaseDetailsScreen extends ConsumerWidget {
       }
       try {
         final pngBytes = await _captureWidgetPng(context, card);
-        await Share.shareXFiles(
-          [
-            XFile.fromData(
-              pngBytes,
-              mimeType: 'image/png',
-              name: fileName,
-            ),
-          ],
-          subject: subject,
-          sharePositionOrigin: shareOrigin,
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [
+              XFile.fromData(
+                pngBytes,
+                mimeType: 'image/png',
+                name: fileName,
+              ),
+            ],
+            subject: subject,
+            sharePositionOrigin: shareOrigin,
+          ),
         );
       } catch (e) {
         if (fallbackText != null) {

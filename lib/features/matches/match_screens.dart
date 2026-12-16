@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:societyplay/core/constants/app_constants.dart';
 import 'package:societyplay/core/constants/role_permissions.dart';
 import 'package:societyplay/core/errors/app_exception.dart';
@@ -11,6 +13,25 @@ import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/models/sports_models.dart';
 import 'package:societyplay/data/repositories/providers.dart';
 import 'package:societyplay/features/society/community_discovery_screens.dart';
+
+Future<void> _shareMatch(MatchEvent match) async {
+  final dateLabel = DateFormat('dd MMM yyyy').format(match.scheduledDate);
+  await SharePlus.instance.share(
+    ShareParams(
+      text: match.shareText(dateLabel: dateLabel),
+      subject: '${match.matchName} • Match ID: ${match.matchId}',
+    ),
+  );
+}
+
+Future<void> _copyMatchId(BuildContext context, String matchId) async {
+  await Clipboard.setData(ClipboardData(text: matchId));
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Match ID copied: $matchId')),
+    );
+  }
+}
 
 class MatchListScreen extends ConsumerWidget {
   const MatchListScreen({super.key});
@@ -149,12 +170,39 @@ class MatchListScreen extends ConsumerWidget {
                             ),
                           ),
                           const SizedBox(height: 2),
-                          Text(
-                            '${m.participants.length}/${m.participantLimit} players joined',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: tone.foreground,
-                              fontWeight: FontWeight.w600,
-                            ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${m.participants.length}/${m.participantLimit} players joined',
+                                      style: theme.textTheme.labelSmall?.copyWith(
+                                        color: tone.foreground,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'ID: ${m.matchId}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.labelSmall?.copyWith(
+                                        color: theme.colorScheme.onSurfaceVariant,
+                                        fontFamily: 'monospace',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Share Match',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _shareMatch(m),
+                                icon: const Icon(Icons.share_outlined, size: 20),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -360,25 +408,49 @@ class _CreateMatchScreenState extends ConsumerState<CreateMatchScreen> {
 }
 
 class MatchDetailsScreen extends ConsumerWidget {
-  const MatchDetailsScreen({super.key, required this.matchId});
+  const MatchDetailsScreen({
+    super.key,
+    required this.matchId,
+    this.communityId,
+  });
 
   final String matchId;
+  final String? communityId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final communityId = ref.watch(activeCommunityIdProvider);
+    final effectiveCommunityId =
+        (communityId != null && communityId!.isNotEmpty)
+            ? communityId
+            : ref.watch(activeCommunityIdProvider);
     final uid = ref.watch(authStateProvider).valueOrNull?.uid;
     final role = ref.watch(currentCommunityRoleProvider);
-    if (communityId == null) {
+    if (effectiveCommunityId == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
     final matchAsync = ref.watch(
-      matchByIdProvider((communityId: communityId, itemId: matchId)),
+      matchByIdProvider((communityId: effectiveCommunityId, itemId: matchId)),
     );
+    final loadedMatch = matchAsync.valueOrNull;
+    final myGroupIdsForAppBar = ref.watch(myActivePlayGroupIdsProvider);
+    final canShareFromAppBar = loadedMatch != null &&
+        (loadedMatch.groupId.isEmpty ||
+            loadedMatch.groupId == 'general' ||
+            myGroupIdsForAppBar.contains(loadedMatch.groupId));
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Match Details')),
+      appBar: AppBar(
+        title: const Text('Match Details'),
+        actions: [
+          if (canShareFromAppBar)
+            IconButton(
+              tooltip: 'Share Match',
+              icon: const Icon(Icons.share_outlined),
+              onPressed: () => _shareMatch(loadedMatch),
+            ),
+        ],
+      ),
       body: AsyncValueWidget<MatchEvent?>(
         value: matchAsync,
         data: (match) {
@@ -495,6 +567,34 @@ class MatchDetailsScreen extends ConsumerWidget {
                     Text(
                       'Players: ${match.participants.length} / ${match.participantLimit} (Subs: ${match.substitutes.length})',
                     ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Match ID: ${match.matchId}',
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                  fontFamily: 'monospace',
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Copy Match ID',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _copyMatchId(context, match.matchId),
+                          icon: const Icon(Icons.copy_rounded, size: 18),
+                        ),
+                        IconButton(
+                          tooltip: 'Share Match',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _shareMatch(match),
+                          icon: const Icon(Icons.share_outlined, size: 18),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -505,7 +605,7 @@ class MatchDetailsScreen extends ConsumerWidget {
                     onPressed: () async {
                       try {
                         await ref.read(sportsRepositoryProvider).joinMatch(
-                              communityId: communityId,
+                              communityId: effectiveCommunityId,
                               matchId: matchId,
                               userId: uid,
                               asSubstitute: match.isFull,
@@ -524,7 +624,7 @@ class MatchDetailsScreen extends ConsumerWidget {
                 else
                   OutlinedButton(
                     onPressed: () => ref.read(sportsRepositoryProvider).leaveMatch(
-                          communityId: communityId,
+                          communityId: effectiveCommunityId,
                           matchId: matchId,
                           userId: uid,
                         ),
@@ -550,7 +650,7 @@ class MatchDetailsScreen extends ConsumerWidget {
                         TextStyle(color: Theme.of(context).colorScheme.error),
                   ),
                   onTap: () => ref.read(sportsRepositoryProvider).updateMatchStatus(
-                        communityId: communityId,
+                        communityId: effectiveCommunityId,
                         matchId: matchId,
                         status: 'cancelled',
                       ),

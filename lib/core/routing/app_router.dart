@@ -234,7 +234,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/games/:matchId',
         builder: (_, state) => _navSafe(
-          MatchDetailsScreen(matchId: state.pathParameters['matchId']!),
+          MatchDetailsScreen(
+            matchId: state.pathParameters['matchId']!,
+            communityId: state.uri.queryParameters['c'],
+          ),
         ),
       ),
       GoRoute(
