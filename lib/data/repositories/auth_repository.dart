@@ -154,7 +154,7 @@ class AuthRepository {
           username: normalizedUsername,
           authProvider: 'password',
         );
-        await user.sendEmailVerification();
+        await user.sendEmailVerification(_actionCodeSettings);
       } catch (e) {
         await user.delete();
         rethrow;
@@ -235,9 +235,14 @@ class AuthRepository {
     }
   }
 
+  static ActionCodeSettings get _actionCodeSettings => ActionCodeSettings(
+        url: AppConstants.baseUrl,
+        handleCodeInApp: false,
+      );
+
   Future<void> sendEmailVerification() async {
     try {
-      await _auth.currentUser?.sendEmailVerification();
+      await _auth.currentUser?.sendEmailVerification(_actionCodeSettings);
     } catch (e) {
       throw ExceptionMapper.map(e);
     }
@@ -253,7 +258,10 @@ class AuthRepository {
     try {
       final trimmed = identifier.trim().toLowerCase();
       if (trimmed.contains('@')) {
-        await _auth.sendPasswordResetEmail(email: trimmed);
+        await _auth.sendPasswordResetEmail(
+          email: trimmed,
+          actionCodeSettings: _actionCodeSettings,
+        );
         return false;
       }
       final snap = await _firestore
@@ -269,7 +277,10 @@ class AuthRepository {
       }
       final email = data['email'] as String?;
       if (email != null && email.isNotEmpty) {
-        await _auth.sendPasswordResetEmail(email: email);
+        await _auth.sendPasswordResetEmail(
+          email: email,
+          actionCodeSettings: _actionCodeSettings,
+        );
       }
       return false;
     } catch (e) {

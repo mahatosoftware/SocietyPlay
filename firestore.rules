@@ -768,6 +768,28 @@ service cloud.firestore {
         allow delete: if isSignedIn() &&
           (request.auth.uid == userId || isCommunityAdmin(communityId));
       }
+
+      // 2a. users/{userId}/notifications/{notificationId}
+      match /notifications/{notificationId} {
+        allow read: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+          request.auth.uid == userId &&
+          request.resource.data.keys().hasOnly([
+            'notificationId', 'title', 'body', 'type', 'route',
+            'data', 'isRead', 'createdAt', 'readAt'
+          ]) &&
+          request.resource.data.title is string &&
+          request.resource.data.title.size() > 0 &&
+          request.resource.data.title.size() <= 200 &&
+          request.resource.data.body is string &&
+          request.resource.data.body.size() <= 1000 &&
+          request.resource.data.isRead is bool;
+        allow update: if isSignedIn() &&
+          request.auth.uid == userId &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt']) &&
+          request.resource.data.isRead is bool;
+        allow delete: if isSignedIn() && request.auth.uid == userId;
+      }
     }
 
     // =========================================================================

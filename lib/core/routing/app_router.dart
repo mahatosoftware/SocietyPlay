@@ -10,6 +10,7 @@ import 'package:societyplay/features/equipment/equipment_screens.dart';
 import 'package:societyplay/features/invitations/invitation_screens.dart';
 import 'package:societyplay/features/matches/match_screens.dart';
 import 'package:societyplay/features/membership/membership_screens.dart';
+import 'package:societyplay/features/notifications/notification_inbox_screen.dart';
 import 'package:societyplay/features/play_groups/play_group_screens.dart';
 import 'package:societyplay/features/pooling/pooling_screens.dart';
 import 'package:societyplay/features/profile/profile_screens.dart';
@@ -275,6 +276,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           VendorBiddingScreen(purchaseId: state.pathParameters['purchaseId']!),
         ),
       ),
+
+      GoRoute(
+          path: '/notifications',
+          builder: (_, _) => _navSafe(const NotificationInboxScreen())),
 
       // Equipment
       GoRoute(

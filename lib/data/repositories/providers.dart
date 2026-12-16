@@ -1,11 +1,13 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:societyplay/core/constants/role_permissions.dart';
+import 'package:societyplay/data/models/app_notification.dart';
 import 'package:societyplay/data/models/community.dart';
 import 'package:societyplay/data/models/pooling_equipment_models.dart';
 import 'package:societyplay/data/models/sports_models.dart';
 import 'package:societyplay/data/models/user_profile.dart';
 import 'package:societyplay/data/repositories/auth_repository.dart';
+import 'package:societyplay/data/repositories/notification_repository.dart';
 import 'package:societyplay/data/repositories/pooling_equipment_repository.dart';
 import 'package:societyplay/data/repositories/society_repository.dart';
 import 'package:societyplay/data/repositories/sports_repository.dart';
@@ -32,6 +34,9 @@ final sportsRepositoryProvider = Provider<SportsRepository>(
 );
 final poolingEquipmentRepositoryProvider = Provider<PoolingEquipmentRepository>(
   (ref) => PoolingEquipmentRepository(),
+);
+final notificationRepositoryProvider = Provider<NotificationRepository>(
+  (ref) => NotificationRepository(),
 );
 
 // Auth & User State
@@ -254,4 +259,15 @@ final communityEquipmentTransactionsProvider =
   return ref
       .watch(poolingEquipmentRepositoryProvider)
       .watchCommunityEquipmentTransactions(id);
+});
+
+final notificationsProvider = StreamProvider<List<AppNotification>>((ref) {
+  final uid = ref.watch(authStateProvider).valueOrNull?.uid;
+  if (uid == null) return const Stream.empty();
+  return ref.watch(notificationRepositoryProvider).watchNotifications(uid);
+});
+
+final unreadNotificationCountProvider = Provider<int>((ref) {
+  final list = ref.watch(notificationsProvider).valueOrNull ?? const [];
+  return list.where((n) => !n.isRead).length;
 });

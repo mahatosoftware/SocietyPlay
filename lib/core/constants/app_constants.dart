@@ -6,6 +6,7 @@ class AppConstants {
   static const String packageId = 'in.mahato.societyplay';
   static const String domain = 'societyplay.mahato.in';
   static const String baseUrl = 'https://$domain';
+  static const String authActionUrl = '$baseUrl/acctmgmt/__/auth/action';
   static const String defaultCountry = 'India';
 
   static String inviteUrl({

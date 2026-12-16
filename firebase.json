@@ -10,6 +10,16 @@
       "**/.*",
       "**/node_modules/**"
     ],
-    "cleanUrls": true
+    "cleanUrls": true,
+    "rewrites": [
+      {
+        "source": "/acctmgmt/__/auth/action",
+        "destination": "/acctmgmt/__/auth/action.html"
+      },
+      {
+        "source": "/acctmgmt/__/auth/action/",
+        "destination": "/acctmgmt/__/auth/action.html"
+      }
+    ]
   }
 }

@@ -21,6 +21,7 @@ class SocietyHomeScreen extends ConsumerWidget {
     final groups = ref.watch(playGroupsProvider).valueOrNull ?? const [];
     final pendingReqs =
         ref.watch(pendingJoinRequestsProvider).valueOrNull ?? const [];
+    final unreadNotifs = ref.watch(unreadNotificationCountProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -40,6 +41,15 @@ class SocietyHomeScreen extends ConsumerWidget {
           ),
         ),
         actions: [
+          IconButton(
+            icon: Badge(
+              isLabelVisible: unreadNotifs > 0,
+              label: Text('$unreadNotifs'),
+              child: const Icon(Icons.notifications_outlined),
+            ),
+            tooltip: 'Notifications',
+            onPressed: () => context.push('/notifications'),
+          ),
           if (RolePermissions.canManageMembers(role))
             IconButton(
               icon: Badge(
