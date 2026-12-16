@@ -34,7 +34,7 @@ jobs:
 
       - name: Install dispatcher dependencies
         working-directory: scripts
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Dispatch scheduled and pending notifications
         working-directory: scripts

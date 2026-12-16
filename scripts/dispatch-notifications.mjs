@@ -17,6 +17,43 @@ const db = admin.firestore();
 const messaging = admin.messaging();
 
 /**
+ * Parses a match's effective start timestamp in ms by combining `scheduledDate`
+ * with `startTime` (e.g. "07:00 AM" or "19:30") when present.
+ */
+function parseMatchStartMs(scheduledDateTs, startTimeStr) {
+  if (!scheduledDateTs?.toDate) return null;
+  const base = scheduledDateTs.toDate();
+  if (typeof startTimeStr !== 'string' || !startTimeStr.trim()) {
+    return base.getTime();
+  }
+  const match = startTimeStr
+    .trim()
+    .match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+  if (!match) return base.getTime();
+
+  let hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const meridiem = match[3]?.toUpperCase();
+  if (meridiem === 'PM' && hours < 12) hours += 12;
+  if (meridiem === 'AM' && hours === 12) hours = 0;
+
+  // Offset IST (+05:30) as default when scheduledDate was saved at local midnight.
+  const tzOffsetMinutes = Number(process.env.DEFAULT_TZ_OFFSET_MINUTES ?? 330);
+  const localMs = base.getTime() + tzOffsetMinutes * 60 * 1000;
+  const localDate = new Date(localMs);
+  const utcDayStart = Date.UTC(
+    localDate.getUTCFullYear(),
+    localDate.getUTCMonth(),
+    localDate.getUTCDate(),
+    hours,
+    minutes,
+    0,
+    0
+  );
+  return utcDayStart - tzOffsetMinutes * 60 * 1000;
+}
+
+/**
  * Sends an FCM push (when tokens exist) and persists an in-app notification
  * under `users/{uid}/notifications` so the Notification Inbox is always populated.
  */
@@ -69,7 +106,9 @@ async function dispatchToUsers({
   }
 
   if (dryRun) {
-    console.log(`[DRY_RUN] Would write ${inboxWrites.length} inbox docs and send ${tokens.length} FCM messages for "${title}".`);
+    console.log(
+      `[DRY_RUN] Would write ${inboxWrites.length} inbox docs and send ${tokens.length} FCM messages for "${title}".`
+    );
     return;
   }
 
@@ -107,6 +146,18 @@ async function dispatchToUsers({
       fcmTokens: admin.firestore.FieldValue.arrayRemove(...badTokens),
     });
   }
+}
+
+async function getCommunityStaffIds(communityId) {
+  if (!communityId) return [];
+  const snap = await db
+    .collection('societies')
+    .doc(communityId)
+    .collection('members')
+    .where('membershipStatus', '==', 'active')
+    .where('role', 'in', ['owner', 'admin', 'sportsCoordinator'])
+    .get();
+  return snap.docs.map((d) => d.id);
 }
 
 async function processEquipmentLifecycle(nowMs) {
@@ -170,7 +221,7 @@ async function processEquipmentLifecycle(nowMs) {
     }
   }
 
-  // 3. Mark overdue borrowings
+  // 3. Mark overdue borrowings and notify borrower + community staff
   const overdueSnap = await db
     .collectionGroup('transactions')
     .where('status', '==', 'borrowed')
@@ -181,20 +232,22 @@ async function processEquipmentLifecycle(nowMs) {
   for (const doc of overdueSnap.docs) {
     const tx = doc.data();
     const equipmentId = tx.equipmentId || doc.ref.parent.parent?.id || '';
+    const communityId = doc.ref.parent.parent?.parent?.parent?.id || '';
     if (!dryRun) {
       await doc.ref.update({
         status: 'overdue',
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
     }
+    const staffIds = await getCommunityStaffIds(communityId);
     await dispatchToUsers({
-      userIds: [tx.userId],
+      userIds: [tx.userId, ...staffIds],
       prefKey: 'equipment',
       title: 'Equipment Overdue',
-      body: `Borrowed equipment (${tx.quantity || 1} unit(s)) is past its expected return time. Please return it promptly.`,
+      body: `${tx.displayName || 'A member'}'s borrowed equipment (${tx.quantity || 1} unit(s)) is past its expected return time.`,
       type: 'equipmentOverdue',
       route: equipmentId ? `/equipment/${equipmentId}` : '/equipment/my',
-      data: { equipmentId, transactionId: doc.id },
+      data: { equipmentId, transactionId: doc.id, communityId },
     });
   }
 
@@ -229,26 +282,30 @@ async function processEquipmentLifecycle(nowMs) {
 }
 
 async function processUpcomingMatches(nowMs) {
-  const nowTs = admin.firestore.Timestamp.fromMillis(nowMs);
-  const twoHoursTs = admin.firestore.Timestamp.fromMillis(nowMs + 2 * 60 * 60 * 1000);
+  const twoHoursMs = nowMs + 2 * 60 * 60 * 1000;
+  const lookbackTs = admin.firestore.Timestamp.fromMillis(nowMs - 24 * 60 * 60 * 1000);
+  const lookaheadTs = admin.firestore.Timestamp.fromMillis(nowMs + 24 * 60 * 60 * 1000);
 
   const matchSnap = await db
     .collectionGroup('matches')
     .where('status', 'in', ['scheduled', 'registrationOpen', 'registrationClosed'])
-    .where('scheduledDate', '>=', nowTs)
-    .where('scheduledDate', '<=', twoHoursTs)
-    .limit(100)
+    .where('scheduledDate', '>=', lookbackTs)
+    .where('scheduledDate', '<=', lookaheadTs)
+    .limit(200)
     .get();
 
   for (const doc of matchSnap.docs) {
     const match = doc.data();
     if (match.reminderSentAt) continue;
+    const startMs = parseMatchStartMs(match.scheduledDate, match.startTime);
+    if (startMs == null || startMs < nowMs || startMs > twoHoursMs) continue;
+
     const participants = Array.isArray(match.participants) ? match.participants : [];
     await dispatchToUsers({
       userIds: participants,
       prefKey: 'matches',
       title: 'Upcoming Match Reminder',
-      body: `${match.matchName || 'Match'} (${match.sportType || 'Sport'}) starts soon at ${match.location || 'venue'}.`,
+      body: `${match.matchName || 'Match'} (${match.sportType || 'Sport'}) starts at ${match.startTime || 'soon'} • ${match.location || 'venue'}.`,
       type: 'match',
       route: `/games/${doc.id}`,
       data: { matchId: doc.id },
@@ -261,11 +318,99 @@ async function processUpcomingMatches(nowMs) {
   }
 }
 
+async function processGroupBuyDeadlines(nowMs) {
+  const nowTs = admin.firestore.Timestamp.fromMillis(nowMs);
+  const dayAheadTs = admin.firestore.Timestamp.fromMillis(nowMs + 24 * 60 * 60 * 1000);
+
+  const purchaseSnap = await db
+    .collectionGroup('purchases')
+    .where('status', 'in', ['open', 'confirmationPending'])
+    .where('deadline', '>=', nowTs)
+    .where('deadline', '<=', dayAheadTs)
+    .limit(100)
+    .get();
+
+  for (const doc of purchaseSnap.docs) {
+    const purchase = doc.data();
+    if (purchase.deadlineReminderSentAt) continue;
+    const partsSnap = await doc.ref.collection('participants').get();
+    const userIds = partsSnap.docs.map((d) => d.data().userId || d.id);
+    if (purchase.createdBy) userIds.push(purchase.createdBy);
+
+    await dispatchToUsers({
+      userIds,
+      prefKey: 'purchases',
+      title: 'Group Buy Deadline Approaching',
+      body: `"${purchase.title || 'Group Buy'}" closes within 24 hours.`,
+      type: 'purchase',
+      route: `/pooling/${doc.id}`,
+      data: { purchaseId: doc.id },
+    });
+    if (!dryRun) {
+      await doc.ref.update({
+        deadlineReminderSentAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+  }
+}
+
+async function processPendingJoinRequestReminders(nowMs) {
+  const dayAgoTs = admin.firestore.Timestamp.fromMillis(nowMs - 24 * 60 * 60 * 1000);
+
+  const reqSnap = await db
+    .collectionGroup('joinRequests')
+    .where('status', '==', 'pending')
+    .where('createdAt', '<=', dayAgoTs)
+    .limit(100)
+    .get();
+
+  const byCommunity = new Map();
+  for (const doc of reqSnap.docs) {
+    const req = doc.data();
+    if (req.adminReminderSentAt) continue;
+    const communityId = doc.ref.parent.parent?.id;
+    if (!communityId) continue;
+    if (!byCommunity.has(communityId)) byCommunity.set(communityId, []);
+    byCommunity.get(communityId).push(doc);
+  }
+
+  for (const [communityId, docs] of byCommunity.entries()) {
+    const adminsSnap = await db
+      .collection('societies')
+      .doc(communityId)
+      .collection('members')
+      .where('membershipStatus', '==', 'active')
+      .where('role', 'in', ['owner', 'admin'])
+      .get();
+    const adminIds = adminsSnap.docs.map((d) => d.id);
+
+    await dispatchToUsers({
+      userIds: adminIds,
+      prefKey: 'joinRequests',
+      title: 'Pending Join Requests',
+      body: `${docs.length} member join request(s) have been waiting over 24 hours for review.`,
+      type: 'joinRequest',
+      route: '/admin/requests',
+      data: { communityId },
+    });
+
+    if (!dryRun) {
+      for (const doc of docs) {
+        await doc.ref.update({
+          adminReminderSentAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
+    }
+  }
+}
+
 async function main() {
   const nowMs = Date.now();
   console.log(`Running notification dispatcher at ${new Date(nowMs).toISOString()} (dryRun=${dryRun})`);
   await processEquipmentLifecycle(nowMs);
   await processUpcomingMatches(nowMs);
+  await processGroupBuyDeadlines(nowMs);
+  await processPendingJoinRequestReminders(nowMs);
   console.log('Notification dispatcher run complete.');
 }
 

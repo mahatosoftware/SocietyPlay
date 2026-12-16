@@ -75,5 +75,6 @@ android/local.properties
 
 # Cloud Functions build & dependencies
 functions/node_modules/
+scripts/node_modules/
 functions/lib/
 functions/.runtimeconfig.json
