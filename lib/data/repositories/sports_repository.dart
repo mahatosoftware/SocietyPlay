@@ -153,6 +153,34 @@ class SportsRepository {
     }
   }
 
+  /// Directly adds an active society member to a play group (organizer/admin).
+  Future<void> addGroupMember({
+    required String communityId,
+    required String groupId,
+    required String userId,
+    required String displayName,
+    required String username,
+    String? photoUrl,
+  }) async {
+    try {
+      await _groupsRef(communityId)
+          .doc(groupId)
+          .collection(AppConstants.membersSubcollection)
+          .doc(userId)
+          .set({
+        'userId': userId,
+        'displayName': displayName,
+        'username': username,
+        'photoUrl': photoUrl,
+        'role': 'member',
+        'status': 'active',
+        'joinedAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      throw ExceptionMapper.map(e);
+    }
+  }
+
   // Matches
   Stream<List<MatchEvent>> watchMatches(
     String communityId, {

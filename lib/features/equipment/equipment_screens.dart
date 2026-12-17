@@ -32,21 +32,21 @@ class EquipmentListScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Shared Equipment'),
+        title: const Text('GearHub'),
         actions: [
           IconButton(
-            tooltip: 'Circulation & Custody',
+            tooltip: 'GearTrack (Custody)',
             icon: const Icon(Icons.qr_code_scanner_rounded),
             onPressed: () => context.push('/circulation'),
           ),
           IconButton(
-            tooltip: 'My Equipment',
+            tooltip: 'My GearHub',
             icon: const Icon(Icons.assignment_ind_outlined),
             onPressed: () => context.push('/equipment/my'),
           ),
           if (canAdd)
             IconButton(
-              tooltip: 'Equipment Admin',
+              tooltip: 'GearHub Admin',
               icon: const Icon(Icons.admin_panel_settings_outlined),
               onPressed: () => context.push('/equipment/admin'),
             ),
@@ -872,7 +872,7 @@ class EquipmentAdminScreen extends ConsumerWidget {
     }
     if (!RolePermissions.canManageEquipment(role)) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Equipment Admin')),
+        appBar: AppBar(title: const Text('GearHub Admin')),
         body: const EmptyStateWidget(
           icon: Icons.lock_outline,
           title: 'Staff Access Required',
@@ -890,7 +890,7 @@ class EquipmentAdminScreen extends ConsumerWidget {
       length: 6,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Equipment Admin'),
+          title: const Text('GearHub Admin'),
           actions: [
             IconButton(
               tooltip: 'Migrate Legacy Data',

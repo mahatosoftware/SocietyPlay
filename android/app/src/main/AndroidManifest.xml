@@ -40,6 +40,10 @@
                     android:scheme="https"
                     android:host="societyplay.mahato.in"
                     android:pathPrefix="/games"/>
+                <data
+                    android:scheme="https"
+                    android:host="societyplay.mahato.in"
+                    android:pathPrefix="/groups"/>
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>

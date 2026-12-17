@@ -89,6 +89,7 @@ class AppConstants {
   static const List<String> sportTypes = [
     'Cricket',
     'Football',
+    'Tennis',
     'Badminton',
     'Kids Play',
     'Table Tennis',

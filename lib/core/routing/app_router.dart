@@ -285,7 +285,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           path: '/notifications',
           builder: (_, _) => _navSafe(const NotificationInboxScreen())),
 
-      // Equipment
+      // GearHub (Equipment Reservations & Borrowing)
       GoRoute(
           path: '/equipment',
           builder: (_, _) => _navSafe(const EquipmentListScreen())),

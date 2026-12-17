@@ -53,7 +53,7 @@ class _EquipmentCirculationHubScreenState
       initialIndex: safeInitial,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Equipment Circulation'),
+          title: const Text('GearTrack'),
           actions: [
             IconButton(
               tooltip: 'Scan QR Code',

@@ -219,7 +219,7 @@ class SocietyHomeScreen extends ConsumerWidget {
                     Expanded(
                       child: _QuickActionTile(
                         icon: Icons.inventory_2_rounded,
-                        label: 'Equipment',
+                        label: 'GearHub',
                         color: palette.tealText,
                         pastel: palette.tealPastel,
                         onTap: () => context.push('/equipment'),
@@ -229,7 +229,7 @@ class SocietyHomeScreen extends ConsumerWidget {
                     Expanded(
                       child: _QuickActionTile(
                         icon: Icons.qr_code_scanner_rounded,
-                        label: 'Custody',
+                        label: 'GearTrack',
                         color: palette.purpleText,
                         pastel: palette.purplePastel,
                         onTap: () => context.push('/circulation'),

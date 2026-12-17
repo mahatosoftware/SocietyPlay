@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Join Play Group • SocietyPlay</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f5f7f8;
+      color: #1c242b;
+      margin: 0;
+      display: flex;
+      min-height: 100vh;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      background: #fff;
+      border-radius: 20px;
+      padding: 28px 24px;
+      max-width: 400px;
+      width: 100%;
+      text-align: center;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.08);
+    }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    p { font-size: 14px; color: #52606d; margin: 0 0 20px; line-height: 1.5; }
+    .btn {
+      display: inline-block;
+      background: #0f766e;
+      color: #fff;
+      text-decoration: none;
+      font-weight: 700;
+      padding: 12px 22px;
+      border-radius: 12px;
+      font-size: 15px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>SocietyPlay Play Group</h1>
+    <p>Tap below to open this play group directly in the SocietyPlay app.</p>
+    <a id="openBtn" class="btn" href="societyplay://groups">Open in SocietyPlay</a>
+  </div>
+  <script>
+    (function () {
+      var path = window.location.pathname || "/groups";
+      var search = window.location.search || "";
+      var deepLink = "societyplay:/" + path + search;
+      document.getElementById("openBtn").setAttribute("href", deepLink);
+    })();
+  </script>
+</body>
+</html>

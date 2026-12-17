@@ -84,7 +84,7 @@ class _PurchaseListScreenState extends ConsumerState<PurchaseListScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.inventory_2_outlined),
-            tooltip: 'Shared Equipment',
+            tooltip: 'GearHub',
             onPressed: () => context.push('/equipment'),
           ),
         ],

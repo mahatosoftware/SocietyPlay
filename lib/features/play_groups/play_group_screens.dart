@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:societyplay/core/constants/app_constants.dart';
 import 'package:societyplay/core/constants/role_permissions.dart';
 import 'package:societyplay/core/errors/app_exception.dart';
@@ -124,7 +125,6 @@ class PlayGroupListScreen extends ConsumerWidget {
     );
   }
 }
-
 class CreatePlayGroupScreen extends ConsumerStatefulWidget {
   const CreatePlayGroupScreen({super.key});
 
@@ -257,7 +257,6 @@ class _CreatePlayGroupScreenState extends ConsumerState<CreatePlayGroupScreen> {
     );
   }
 }
-
 class PlayGroupDetailsScreen extends ConsumerWidget {
   const PlayGroupDetailsScreen({super.key, required this.groupId});
 
@@ -301,6 +300,9 @@ class PlayGroupDetailsScreen extends ConsumerWidget {
               .where((m) => m.userId == profile?.userId && m.status != 'removed')
               .firstOrNull;
           final isOrganizer = group.organizerId == profile?.userId;
+          final role = ref.watch(currentCommunityRoleProvider);
+          final canManageGroup =
+              isOrganizer || RolePermissions.canManageSocietySettings(role);
 
           return ListView(
             padding: const EdgeInsets.all(16),
@@ -375,6 +377,20 @@ class PlayGroupDetailsScreen extends ConsumerWidget {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => context.push('/groups/$groupId/members'),
               ),
+              if (canManageGroup)
+                ListTile(
+                  leading: const Icon(Icons.person_add_alt_1_outlined),
+                  title: const Text('Invite / Add Members'),
+                  subtitle: const Text('Add society members or share group link'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _showAddGroupMembersDialog(
+                    context,
+                    ref,
+                    communityId: communityId,
+                    group: group,
+                    currentMembers: members,
+                  ),
+                ),
               ListTile(
                 leading: const Icon(Icons.sports_cricket_outlined),
                 title: const Text('Schedule a Match for this Group'),
@@ -402,7 +418,6 @@ class PlayGroupDetailsScreen extends ConsumerWidget {
     );
   }
 }
-
 class GroupMembersScreen extends ConsumerWidget {
   const GroupMembersScreen({super.key, required this.groupId});
 
@@ -429,9 +444,28 @@ class GroupMembersScreen extends ConsumerWidget {
     final group = ref.watch(playGroupByIdProvider(key)).valueOrNull;
     final membersAsync = ref.watch(groupMembersProvider(key));
     final isOrganizer = group?.organizerId == uid;
+    final role = ref.watch(currentCommunityRoleProvider);
+    final canManageGroup =
+        isOrganizer || RolePermissions.canManageSocietySettings(role);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Group Members')),
+      appBar: AppBar(
+        title: const Text('Group Members'),
+        actions: [
+          if (canManageGroup && group != null)
+            IconButton(
+              tooltip: 'Invite / Add Members',
+              icon: const Icon(Icons.person_add_alt_1_outlined),
+              onPressed: () => _showAddGroupMembersDialog(
+                context,
+                ref,
+                communityId: communityId,
+                group: group,
+                currentMembers: membersAsync.valueOrNull ?? const [],
+              ),
+            ),
+        ],
+      ),
       body: AsyncValueWidget<List<GroupMember>>(
         value: membersAsync,
         data: (list) {
@@ -474,5 +508,163 @@ class GroupMembersScreen extends ConsumerWidget {
         },
       ),
     );
+  }
+}
+
+Future<void> _showAddGroupMembersDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  required String communityId,
+  required PlayGroup group,
+  required List<GroupMember> currentMembers,
+}) async {
+  final societyMembers =
+      ref.read(communityMembersProvider).valueOrNull ?? const [];
+  final activeIds = currentMembers
+      .where((m) => m.status == 'active')
+      .map((m) => m.userId)
+      .toSet();
+
+  final candidates = societyMembers
+      .where(
+        (m) =>
+            m.membershipStatus == 'active' &&
+            m.role != CommunityRole.guest.value &&
+            !activeIds.contains(m.userId),
+      )
+      .toList();
+
+  final selectedIds = <String>{};
+  var query = '';
+
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        final visible = candidates.where((m) {
+          if (query.trim().isEmpty) return true;
+          final q = query.trim().toLowerCase();
+          return m.displayName.toLowerCase().contains(q) ||
+              m.username.toLowerCase().contains(q);
+        }).toList();
+
+        return AlertDialog(
+          title: Text('Add Members to ${group.groupName}'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () {
+                    SharePlus.instance.share(
+                      ShareParams(
+                        text:
+                            'Join "${group.groupName}" (${group.sportType}) on SocietyPlay: ${AppConstants.baseUrl}/groups/${group.groupId}?c=$communityId',
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.share_outlined),
+                  label: const Text('Share Group Link'),
+                ),
+                const SizedBox(height: 10),
+                if (candidates.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      'All active society members are already in this group.',
+                    ),
+                  )
+                else ...[
+                  TextField(
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      hintText: 'Search society members...',
+                    ),
+                    onChanged: (v) => setState(() => query = v),
+                  ),
+                  const SizedBox(height: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 240),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: visible.length,
+                      itemBuilder: (_, i) {
+                        final m = visible[i];
+                        return CheckboxListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          value: selectedIds.contains(m.userId),
+                          title: Text(m.displayName),
+                          subtitle: Text('@${m.username}'),
+                          onChanged: (v) {
+                            setState(() {
+                              if (v == true) {
+                                selectedIds.add(m.userId);
+                              } else {
+                                selectedIds.remove(m.userId);
+                              }
+                            });
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Close'),
+            ),
+            if (candidates.isNotEmpty)
+              FilledButton(
+                onPressed:
+                    selectedIds.isEmpty ? null : () => Navigator.pop(ctx, true),
+                child: Text('Add (${selectedIds.length})'),
+              ),
+          ],
+        );
+      },
+    ),
+  );
+
+  if (confirmed == true && selectedIds.isNotEmpty) {
+    try {
+      final repo = ref.read(sportsRepositoryProvider);
+      final notifRepo = ref.read(notificationRepositoryProvider);
+      for (final m in candidates.where((c) => selectedIds.contains(c.userId))) {
+        await repo.addGroupMember(
+          communityId: communityId,
+          groupId: group.groupId,
+          userId: m.userId,
+          displayName: m.displayName,
+          username: m.username,
+          photoUrl: m.photoUrl,
+        );
+        try {
+          await notifRepo.saveNotification(
+            userId: m.userId,
+            title: 'Added to ${group.groupName}',
+            body: 'You were added to the ${group.sportType} play group.',
+            type: 'group_added',
+            data: {'route': '/groups/${group.groupId}'},
+          );
+        } catch (_) {}
+      }
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Added ${selectedIds.length} member(s).')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
   }
 }

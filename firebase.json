@@ -13,6 +13,10 @@
     "cleanUrls": true,
     "rewrites": [
       {
+        "source": "/groups/**",
+        "destination": "/groups/index.html"
+      },
+      {
         "source": "/acctmgmt/__/auth/action",
         "destination": "/acctmgmt/__/auth/action.html"
       },
