@@ -228,6 +228,16 @@ class SocietyHomeScreen extends ConsumerWidget {
                     const SizedBox(width: 10),
                     Expanded(
                       child: _QuickActionTile(
+                        icon: Icons.qr_code_scanner_rounded,
+                        label: 'Custody',
+                        color: palette.purpleText,
+                        pastel: palette.purplePastel,
+                        onTap: () => context.push('/circulation'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _QuickActionTile(
                         icon: Icons.people_rounded,
                         label: 'Members',
                         color: palette.blueText,

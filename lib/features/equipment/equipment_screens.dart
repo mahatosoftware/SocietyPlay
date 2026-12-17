@@ -35,6 +35,11 @@ class EquipmentListScreen extends ConsumerWidget {
         title: const Text('Shared Equipment'),
         actions: [
           IconButton(
+            tooltip: 'Circulation & Custody',
+            icon: const Icon(Icons.qr_code_scanner_rounded),
+            onPressed: () => context.push('/circulation'),
+          ),
+          IconButton(
             tooltip: 'My Equipment',
             icon: const Icon(Icons.assignment_ind_outlined),
             onPressed: () => context.push('/equipment/my'),

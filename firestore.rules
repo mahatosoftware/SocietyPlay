@@ -217,6 +217,17 @@ service cloud.firestore {
       return hasSocietyRole(communityId, ['owner', 'admin', 'sportsCoordinator']);
     }
 
+    function isSecurityOrAdmin(communityId) {
+      return hasSocietyRole(communityId, ['owner', 'admin', 'security']);
+    }
+
+    function isActiveResident(communityId) {
+      return hasSocietyRole(
+        communityId,
+        ['owner', 'admin', 'sportsCoordinator', 'security', 'member']
+      );
+    }
+
     function isGroupOrganizer(communityId, groupId) {
       return isSignedIn() &&
         exists(/databases/$(database)/documents/societies/$(communityId)/groups/$(groupId)) &&
@@ -350,7 +361,7 @@ service cloud.firestore {
         data.communityId is string && data.communityId == communityId &&
         validStringLength('communityName', 1, 100) &&
         validStringLength('communityType', 1, 40) &&
-        data.role in ['owner', 'admin', 'sportsCoordinator', 'member', 'guest'] &&
+        data.role in ['owner', 'admin', 'sportsCoordinator', 'security', 'member', 'guest'] &&
         data.membershipStatus in ['active', 'suspended', 'removed'] &&
         isValidOptionalUrl('logoUrl') &&
         isValidOptionalTimestamp('joinedAt');
@@ -413,7 +424,7 @@ service cloud.firestore {
         validStringLength('displayName', 1, 80) &&
         isValidOptionalString('username', 0, 30) &&
         isValidOptionalUrl('photoUrl') &&
-        data.role in ['owner', 'admin', 'sportsCoordinator', 'member', 'guest'] &&
+        data.role in ['owner', 'admin', 'sportsCoordinator', 'security', 'member', 'guest'] &&
         data.membershipStatus in ['active', 'suspended', 'removed'] &&
         isValidOptionalString('block', 0, 50) &&
         isValidOptionalString('flatNumber', 0, 30) &&
@@ -1122,6 +1133,136 @@ service cloud.firestore {
           );
           allow delete: if false;
         }
+      }
+
+      // =======================================================================
+      // 15. Equipment Circulation, Custody Tracking & Inventory Management
+      // =======================================================================
+
+      match /equipmentCategories/{categoryId} {
+        allow read: if isActiveMember(communityId);
+        allow create, update: if isCommunityStaff(communityId) &&
+          request.resource.data.societyId == communityId &&
+          validStringLength('name', 1, 80);
+        allow delete: if false;
+      }
+
+      match /equipmentItems/{itemId} {
+        allow read: if isActiveMember(communityId);
+        allow create: if isCommunityStaff(communityId) &&
+          request.resource.data.societyId == communityId &&
+          request.resource.data.createdBy == request.auth.uid &&
+          request.resource.data.status in ['AVAILABLE', 'MAINTENANCE'] &&
+          validStringLength('name', 1, 100) &&
+          validStringLength('itemNumber', 1, 50);
+
+        allow update: if isActiveResident(communityId) &&
+          areImmutableFieldsUnchanged(['id', 'societyId', 'itemNumber', 'qrCodeValue', 'createdBy', 'createdAt']) && (
+            // Retirement or reinstatement strictly restricted to staff/admins
+            (request.resource.data.status == 'RETIRED' &&
+             isCommunityStaff(communityId) &&
+             resource.data.status != 'RETIRED' &&
+             resource.data.status != 'PENDING_TRANSFER' &&
+             resource.data.status != 'MISSING' &&
+             resource.data.currentCustodianId == null) ||
+            (resource.data.status == 'RETIRED' &&
+             request.resource.data.status == 'AVAILABLE' &&
+             isCommunityAdmin(communityId)) ||
+            // Non-retirement staff/security operations (issue, return, maintenance, missing, replacement link)
+            (request.resource.data.status != 'RETIRED' &&
+             resource.data.status != 'RETIRED' &&
+             (isCommunityStaff(communityId) || isSecurityOrAdmin(communityId))) ||
+            // Controlled resident custody & session transitions (cannot set AVAILABLE or RETIRED)
+            (resource.data.status != 'RETIRED' &&
+             !(request.resource.data.status in ['AVAILABLE', 'RETIRED']) && (
+               // 1. Request custody transfer
+               (resource.data.currentCustodianId == request.auth.uid &&
+                resource.data.status in ['ISSUED', 'IN_USE', 'KEPT_OVERNIGHT'] &&
+                request.resource.data.status == 'PENDING_TRANSFER' &&
+                request.resource.data.currentCustodianId == resource.data.currentCustodianId &&
+                request.resource.data.pendingTransferByUserId == request.auth.uid) ||
+               // 2. Accept custody transfer
+               (resource.data.status == 'PENDING_TRANSFER' &&
+                resource.data.pendingTransferToUserId == request.auth.uid &&
+                request.resource.data.currentCustodianId == request.auth.uid &&
+                request.resource.data.status == 'ISSUED' &&
+                request.resource.data.pendingTransferToUserId == null) ||
+               // 3. Reject custody transfer
+               (resource.data.status == 'PENDING_TRANSFER' &&
+                resource.data.pendingTransferToUserId == request.auth.uid &&
+                request.resource.data.currentCustodianId == resource.data.currentCustodianId &&
+                request.resource.data.status == 'ISSUED' &&
+                request.resource.data.pendingTransferToUserId == null) ||
+               // 4. Cancel custody transfer
+               (resource.data.status == 'PENDING_TRANSFER' &&
+                resource.data.pendingTransferByUserId == request.auth.uid &&
+                request.resource.data.currentCustodianId == resource.data.currentCustodianId &&
+                request.resource.data.status == 'ISSUED' &&
+                request.resource.data.pendingTransferToUserId == null) ||
+               // 5. Keep overnight
+               (resource.data.currentCustodianId == request.auth.uid &&
+                resource.data.status in ['ISSUED', 'IN_USE', 'KEPT_OVERNIGHT'] &&
+                request.resource.data.status == 'KEPT_OVERNIGHT' &&
+                request.resource.data.currentCustodianId == resource.data.currentCustodianId) ||
+               // 6. Request return to security
+               (resource.data.currentCustodianId == request.auth.uid &&
+                resource.data.status in ['ISSUED', 'IN_USE', 'KEPT_OVERNIGHT'] &&
+                request.resource.data.status == resource.data.status &&
+                request.resource.data.currentCustodianId == resource.data.currentCustodianId &&
+                request.resource.data.returnRequestedBy == request.auth.uid) ||
+               // 7. Report damage or update session without changing custodian
+               (request.resource.data.currentCustodianId == resource.data.currentCustodianId &&
+                request.resource.data.status in [resource.data.status, 'IN_USE', 'ISSUED', 'MAINTENANCE'])
+             ))
+          );
+
+        allow delete: if false;
+      }
+
+      match /equipmentTransactions/{transactionId} {
+        allow read: if isActiveMember(communityId);
+        allow create: if isActiveResident(communityId) &&
+          request.resource.data.societyId == communityId &&
+          request.resource.data.performedBy == request.auth.uid;
+        allow update, delete: if false;
+      }
+
+      match /equipmentSessions/{sessionId} {
+        allow read: if isActiveMember(communityId);
+        allow create: if isActiveResident(communityId) &&
+          request.resource.data.societyId == communityId &&
+          request.resource.data.organizerId == request.auth.uid;
+        allow update: if isActiveResident(communityId) &&
+          areImmutableFieldsUnchanged(['id', 'societyId', 'organizerId', 'createdAt']);
+        allow delete: if false;
+      }
+
+      match /equipmentRetirementRequests/{requestId} {
+        allow read: if isActiveMember(communityId);
+        allow create: if (isCommunityStaff(communityId) || isSecurityOrAdmin(communityId)) &&
+          request.resource.data.societyId == communityId &&
+          request.resource.data.requestedBy == request.auth.uid &&
+          request.resource.data.status == 'PENDING';
+        allow update: if isCommunityStaff(communityId) &&
+          resource.data.status == 'PENDING' &&
+          request.resource.data.status in ['APPROVED', 'REJECTED'] &&
+          request.resource.data.reviewedBy == request.auth.uid;
+        allow delete: if false;
+      }
+
+      match /equipmentPolicies/{policyId} {
+        allow read: if isActiveMember(communityId);
+        allow create, update: if isCommunityAdmin(communityId) &&
+          request.resource.data.societyId == communityId;
+        allow delete: if false;
+      }
+
+      match /equipmentShiftHandovers/{handoverId} {
+        allow read: if isSecurityOrAdmin(communityId) || isCommunityStaff(communityId);
+        allow create: if (isSecurityOrAdmin(communityId) || isCommunityStaff(communityId)) &&
+          request.resource.data.societyId == communityId &&
+          request.resource.data.outgoingGuardId == request.auth.uid;
+        allow update, delete: if false;
       }
     }
 

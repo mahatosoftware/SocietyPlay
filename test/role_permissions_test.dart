@@ -46,5 +46,13 @@ void main() {
       expect(RolePermissions.canManageEquipment(CommunityRole.sportsCoordinator), isTrue);
       expect(RolePermissions.canManageSocietySettings(CommunityRole.sportsCoordinator), isFalse);
     });
+
+    test('security staff can operate security desk and request retirement but not approve retirement or reinstate', () {
+      expect(RolePermissions.canOperateSecurityDesk(CommunityRole.security), isTrue);
+      expect(RolePermissions.canInitiateRetirementRequest(CommunityRole.security), isTrue);
+      expect(RolePermissions.canApproveEquipmentRetirement(CommunityRole.security), isFalse);
+      expect(RolePermissions.canReinstateRetiredEquipment(CommunityRole.security), isFalse);
+      expect(RolePermissions.canOperateSecurityDesk(CommunityRole.member), isFalse);
+    });
   });
 }

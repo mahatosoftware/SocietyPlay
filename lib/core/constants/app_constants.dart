@@ -47,6 +47,16 @@ class AppConstants {
   static const String contributionsSubcollection = 'contributions';
   static const String equipmentSubcollection = 'equipment';
   static const String transactionsSubcollection = 'transactions';
+  static const String equipmentCategoriesSubcollection = 'equipmentCategories';
+  static const String equipmentItemsSubcollection = 'equipmentItems';
+  static const String equipmentTransactionsSubcollection =
+      'equipmentTransactions';
+  static const String equipmentSessionsSubcollection = 'equipmentSessions';
+  static const String equipmentRetirementRequestsSubcollection =
+      'equipmentRetirementRequests';
+  static const String equipmentPoliciesSubcollection = 'equipmentPolicies';
+  static const String equipmentShiftHandoversSubcollection =
+      'equipmentShiftHandovers';
 
   // Community Types
   static const String residentialSociety = 'residentialSociety';

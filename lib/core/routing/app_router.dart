@@ -7,6 +7,10 @@ import 'package:societyplay/features/authentication/register_screens.dart';
 import 'package:societyplay/features/authentication/splash_screen.dart';
 import 'package:societyplay/features/authentication/welcome_screen.dart';
 import 'package:societyplay/features/equipment/equipment_screens.dart';
+import 'package:societyplay/features/equipment_circulation/equipment_admin_and_reports_screens.dart';
+import 'package:societyplay/features/equipment_circulation/equipment_circulation_dashboard_screen.dart';
+import 'package:societyplay/features/equipment_circulation/equipment_qr_scanner_screen.dart';
+import 'package:societyplay/features/equipment_circulation/tracked_equipment_detail_screen.dart';
 import 'package:societyplay/features/invitations/invitation_screens.dart';
 import 'package:societyplay/features/matches/match_screens.dart';
 import 'package:societyplay/features/membership/membership_screens.dart';
@@ -313,6 +317,62 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, state) => _navSafe(
           BorrowEquipmentScreen(
               equipmentId: state.pathParameters['equipId']!),
+        ),
+      ),
+
+      // Equipment Circulation & Custody Tracking
+      GoRoute(
+        path: '/circulation',
+        builder: (_, _) => _navSafe(const EquipmentCirculationHubScreen()),
+      ),
+      GoRoute(
+        path: '/circulation/security',
+        builder: (_, _) => _navSafe(
+          const EquipmentCirculationHubScreen(initialTabIndex: 1),
+        ),
+      ),
+      GoRoute(
+        path: '/circulation/scan',
+        builder: (_, _) => _navSafe(const EquipmentQrScannerScreen()),
+      ),
+      GoRoute(
+        path: '/circulation/categories',
+        builder: (_, _) => _navSafe(const EquipmentCategoriesScreen()),
+      ),
+      GoRoute(
+        path: '/circulation/register',
+        builder: (_, _) => _navSafe(const RegisterTrackedEquipmentScreen()),
+      ),
+      GoRoute(
+        path: '/circulation/sessions',
+        builder: (_, _) => _navSafe(const PlayingSessionsScreen()),
+      ),
+      GoRoute(
+        path: '/circulation/handover',
+        builder: (_, _) => _navSafe(const SecurityShiftHandoverScreen()),
+      ),
+      GoRoute(
+        path: '/circulation/reports',
+        builder: (_, _) => _navSafe(const EquipmentReportsScreen()),
+      ),
+      GoRoute(
+        path: '/circulation/qr-labels',
+        builder: (_, _) => _navSafe(const EquipmentQrLabelsScreen()),
+      ),
+      GoRoute(
+        path: '/circulation/item/:itemId',
+        builder: (_, state) => _navSafe(
+          TrackedEquipmentDetailScreen(
+            itemId: state.pathParameters['itemId']!,
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/circulation/item/:itemId/retire',
+        builder: (_, state) => _navSafe(
+          RetirementConfirmationScreen(
+            itemId: state.pathParameters['itemId']!,
+          ),
         ),
       ),
 

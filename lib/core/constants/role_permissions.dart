@@ -2,6 +2,7 @@ enum CommunityRole {
   owner('owner', 'Owner'),
   admin('admin', 'Admin'),
   sportsCoordinator('sportsCoordinator', 'Sports Coordinator'),
+  security('security', 'Security Staff'),
   member('member', 'Member'),
   guest('guest', 'Guest');
 
@@ -155,4 +156,37 @@ class RolePermissions {
 
   static bool canBorrowEquipment(CommunityRole role) =>
       role != CommunityRole.guest;
+
+  static bool isSecurityStaff(CommunityRole role) =>
+      role == CommunityRole.security;
+
+  /// Security staff and society admins/owners can operate the security desk
+  /// (confirm physical issue, confirm physical return, security-assisted
+  /// transfer, and shift handovers).
+  static bool canOperateSecurityDesk(CommunityRole role) =>
+      role == CommunityRole.owner ||
+      role == CommunityRole.admin ||
+      role == CommunityRole.security;
+
+  /// Admins, owners, and equipment managers (sports coordinators) can
+  /// configure categories, register items, approve retirement, and resolve
+  /// disputed transfers.
+  static bool canApproveEquipmentRetirement(CommunityRole role) =>
+      role == CommunityRole.owner ||
+      role == CommunityRole.admin ||
+      role == CommunityRole.sportsCoordinator;
+
+  static bool canInitiateRetirementRequest(CommunityRole role) =>
+      role == CommunityRole.owner ||
+      role == CommunityRole.admin ||
+      role == CommunityRole.sportsCoordinator ||
+      role == CommunityRole.security;
+
+  static bool canReinstateRetiredEquipment(CommunityRole role) =>
+      role == CommunityRole.owner || role == CommunityRole.admin;
+
+  static bool canResolveDisputedTransfer(CommunityRole role) =>
+      role == CommunityRole.owner ||
+      role == CommunityRole.admin ||
+      role == CommunityRole.sportsCoordinator;
 }

@@ -298,6 +298,7 @@ class MemberDetailsScreen extends ConsumerWidget {
               children: [
                 CommunityRole.admin,
                 CommunityRole.sportsCoordinator,
+                CommunityRole.security,
                 CommunityRole.member,
                 CommunityRole.guest,
               ]

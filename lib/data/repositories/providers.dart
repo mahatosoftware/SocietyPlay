@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:societyplay/core/constants/role_permissions.dart';
 import 'package:societyplay/data/models/app_notification.dart';
 import 'package:societyplay/data/models/community.dart';
+import 'package:societyplay/data/models/equipment_circulation_models.dart';
 import 'package:societyplay/data/models/pooling_equipment_models.dart';
 import 'package:societyplay/data/models/sports_models.dart';
 import 'package:societyplay/data/models/user_profile.dart';
 import 'package:societyplay/data/repositories/auth_repository.dart';
+import 'package:societyplay/data/repositories/equipment_circulation_repository.dart';
 import 'package:societyplay/data/repositories/notification_repository.dart';
 import 'package:societyplay/data/repositories/pooling_equipment_repository.dart';
 import 'package:societyplay/data/repositories/society_repository.dart';
@@ -34,6 +36,12 @@ final sportsRepositoryProvider = Provider<SportsRepository>(
 );
 final poolingEquipmentRepositoryProvider = Provider<PoolingEquipmentRepository>(
   (ref) => PoolingEquipmentRepository(),
+);
+final equipmentCirculationRepositoryProvider =
+    Provider<EquipmentCirculationRepository>(
+  (ref) => EquipmentCirculationRepository(
+    notificationRepository: ref.watch(notificationRepositoryProvider),
+  ),
 );
 final notificationRepositoryProvider = Provider<NotificationRepository>(
   (ref) => NotificationRepository(),
@@ -270,4 +278,75 @@ final notificationsProvider = StreamProvider<List<AppNotification>>((ref) {
 final unreadNotificationCountProvider = Provider<int>((ref) {
   final list = ref.watch(notificationsProvider).valueOrNull ?? const [];
   return list.where((n) => !n.isRead).length;
+});
+
+// =============================================================================
+// Equipment Circulation & Custody Tracking Providers
+// =============================================================================
+
+final equipmentCategoriesProvider =
+    StreamProvider<List<EquipmentCategory>>((ref) {
+  final id = ref.watch(activeCommunityIdProvider);
+  if (id == null) return Stream.value(const []);
+  return ref.watch(equipmentCirculationRepositoryProvider).watchCategories(id);
+});
+
+final trackedEquipmentItemsProvider =
+    StreamProvider<List<TrackedEquipmentItem>>((ref) {
+  final id = ref.watch(activeCommunityIdProvider);
+  if (id == null) return Stream.value(const []);
+  return ref.watch(equipmentCirculationRepositoryProvider).watchItems(id);
+});
+
+final trackedEquipmentItemByIdProvider = StreamProvider.autoDispose
+    .family<TrackedEquipmentItem?, CommunityItemKey>((ref, key) {
+  return ref
+      .watch(equipmentCirculationRepositoryProvider)
+      .watchItem(key.communityId, key.itemId);
+});
+
+final circulationTransactionsProvider =
+    StreamProvider<List<CirculationTransaction>>((ref) {
+  final id = ref.watch(activeCommunityIdProvider);
+  if (id == null) return Stream.value(const []);
+  return ref
+      .watch(equipmentCirculationRepositoryProvider)
+      .watchAllTransactions(id);
+});
+
+final itemCirculationTransactionsProvider = StreamProvider.autoDispose
+    .family<List<CirculationTransaction>, CommunityItemKey>((ref, key) {
+  return ref
+      .watch(equipmentCirculationRepositoryProvider)
+      .watchItemTransactions(key.communityId, key.itemId);
+});
+
+final equipmentSessionsProvider = StreamProvider<List<EquipmentSession>>((ref) {
+  final id = ref.watch(activeCommunityIdProvider);
+  if (id == null) return Stream.value(const []);
+  return ref.watch(equipmentCirculationRepositoryProvider).watchSessions(id);
+});
+
+final equipmentRetirementRequestsProvider =
+    StreamProvider<List<EquipmentRetirementRequest>>((ref) {
+  final id = ref.watch(activeCommunityIdProvider);
+  if (id == null) return Stream.value(const []);
+  return ref
+      .watch(equipmentCirculationRepositoryProvider)
+      .watchRetirementRequests(id);
+});
+
+final equipmentPolicyProvider = StreamProvider<EquipmentPolicy>((ref) {
+  final id = ref.watch(activeCommunityIdProvider);
+  if (id == null) return Stream.value(const EquipmentPolicy(societyId: ''));
+  return ref.watch(equipmentCirculationRepositoryProvider).watchPolicy(id);
+});
+
+final equipmentShiftHandoversProvider =
+    StreamProvider<List<EquipmentShiftHandover>>((ref) {
+  final id = ref.watch(activeCommunityIdProvider);
+  if (id == null) return Stream.value(const []);
+  return ref
+      .watch(equipmentCirculationRepositoryProvider)
+      .watchShiftHandovers(id);
 });
