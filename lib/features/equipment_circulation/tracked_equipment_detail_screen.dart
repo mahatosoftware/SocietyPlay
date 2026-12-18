@@ -9,6 +9,7 @@ import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/models/community.dart';
 import 'package:societyplay/data/models/equipment_circulation_models.dart';
 import 'package:societyplay/data/repositories/providers.dart';
+import 'package:societyplay/data/services/equipment_analytics_engine.dart';
 import 'package:societyplay/data/services/equipment_circulation_engine.dart';
 import 'package:societyplay/features/equipment_circulation/circulation_ui_helpers.dart';
 
@@ -31,8 +32,14 @@ class TrackedEquipmentDetailScreen extends ConsumerWidget {
     final uid = ref.watch(authStateProvider).valueOrNull?.uid ?? '';
     final members =
         ref.watch(communityMembersProvider).valueOrNull ?? const [];
+    final memberNames = <String, String>{
+      for (final m in members)
+        if (m.displayName.trim().isNotEmpty) m.userId: m.displayName.trim(),
+    };
     final retirementRequests =
         ref.watch(equipmentRetirementRequestsProvider).valueOrNull ?? const [];
+    final sessions =
+        ref.watch(equipmentSessionsProvider).valueOrNull ?? const [];
 
     return Scaffold(
       appBar: AppBar(title: const Text('Equipment Custody & History')),
@@ -661,6 +668,69 @@ class TrackedEquipmentDetailScreen extends ConsumerWidget {
                 ),
               ),
 
+              // Usage Statistics Summary
+              const SizedBox(height: 18),
+              SectionHeader(
+                title: 'Usage Statistics',
+                icon: Icons.analytics_outlined,
+                color: palette.tealText,
+                backgroundColor: palette.tealPastel,
+              ),
+              const SizedBox(height: 10),
+              Builder(
+                builder: (context) {
+                  final stat = EquipmentAnalyticsEngine.computeSingleItemStat(
+                    item: item,
+                    itemTransactions: txAsync.valueOrNull ?? const [],
+                    sessions: sessions,
+                  );
+                  return SoftCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 16,
+                          runSpacing: 8,
+                          children: [
+                            _MiniUsageStat(
+                              label: 'Handovers',
+                              value: '${stat.totalHandovers}',
+                            ),
+                            _MiniUsageStat(
+                              label: 'Days in Circ.',
+                              value: '${stat.daysInCirculation}',
+                            ),
+                            _MiniUsageStat(
+                              label: 'Custodians',
+                              value: '${stat.uniqueCustodians}',
+                            ),
+                            _MiniUsageStat(
+                              label: 'Play Time',
+                              value:
+                                  '${stat.activePlayHours.toStringAsFixed(1)}h',
+                            ),
+                            _MiniUsageStat(
+                              label: 'Custody Time',
+                              value: '${stat.custodyHours.toStringAsFixed(1)}h',
+                            ),
+                            _MiniUsageStat(
+                              label: 'Utilization',
+                              value:
+                                  '${stat.utilizationPercent.toStringAsFixed(0)}%',
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'First issued: ${formatCirculationDate(stat.firstIssuedAt)} • Last returned: ${formatCirculationDate(stat.lastReturnedAt)} • Transfers: ${stat.transferCount} • Condition: ${item.condition.label}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+
               // Auditable Transaction History
               const SizedBox(height: 18),
               SectionHeader(
@@ -680,6 +750,15 @@ class TrackedEquipmentDetailScreen extends ConsumerWidget {
                   }
                   return Column(
                     children: txs.map((tx) {
+                      final actorName = tx.performedByName.trim().isNotEmpty
+                          ? tx.performedByName.trim()
+                          : (memberNames[tx.performedBy] ??
+                              (tx.transactionType ==
+                                      CirculationTransactionType
+                                          .initialRegistration
+                                  ? memberNames[item.createdBy]
+                                  : null) ??
+                              '');
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: SoftCard(
@@ -716,6 +795,17 @@ class TrackedEquipmentDetailScreen extends ConsumerWidget {
                                 Text(
                                   '${tx.fromUserName ?? "—"} → ${tx.toUserName ?? "—"}',
                                   style: const TextStyle(fontSize: 13),
+                                ),
+                              ],
+                              if (actorName.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  tx.transactionType ==
+                                          CirculationTransactionType
+                                              .initialRegistration
+                                      ? 'Added to inventory by: $actorName'
+                                      : 'Performed by: $actorName',
+                                  style: const TextStyle(fontSize: 12.5),
                                 ),
                               ],
                               if (tx.condition != null) ...[
@@ -824,72 +914,79 @@ class TrackedEquipmentDetailScreen extends ConsumerWidget {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setState) => AlertDialog(
           title: Text('Issue ${item.itemNumber}'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<CommunityMember>(
-                  initialValue: selectedMember,
-                  decoration: const InputDecoration(
-                    labelText: 'Receiving Resident',
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<CommunityMember>(
+                    initialValue: selectedMember,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Receiving Resident',
+                    ),
+                    items: activeMembers
+                        .map(
+                          (m) => DropdownMenuItem(
+                            value: m,
+                            child: Text(
+                              '${m.displayName} (@${m.username})',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setState(() => selectedMember = v);
+                    },
                   ),
-                  items: activeMembers
-                      .map(
-                        (m) => DropdownMenuItem(
-                          value: m,
-                          child: Text('${m.displayName} (@${m.username})'),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setState(() => selectedMember = v);
-                  },
-                ),
-                const SizedBox(height: 10),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Start as In Use'),
-                  value: startInUse,
-                  onChanged: (v) => setState(() => startInUse = v),
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Expected Return'),
-                  subtitle: Text(formatCirculationDateTime(expectedReturn)),
-                  trailing: const Icon(Icons.edit_calendar),
-                  onTap: () async {
-                    final date = await showDatePicker(
-                      context: ctx,
-                      initialDate: expectedReturn ?? DateTime.now(),
-                      firstDate: DateTime.now(),
-                      lastDate: DateTime.now().add(const Duration(days: 30)),
-                    );
-                    if (date != null && ctx.mounted) {
-                      final time = await showTimePicker(
+                  const SizedBox(height: 10),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Start as In Use'),
+                    value: startInUse,
+                    onChanged: (v) => setState(() => startInUse = v),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Expected Return'),
+                    subtitle: Text(formatCirculationDateTime(expectedReturn)),
+                    trailing: const Icon(Icons.edit_calendar),
+                    onTap: () async {
+                      final date = await showDatePicker(
                         context: ctx,
-                        initialTime: TimeOfDay.fromDateTime(
-                          expectedReturn ?? DateTime.now(),
-                        ),
+                        initialDate: expectedReturn ?? DateTime.now(),
+                        firstDate: DateTime.now(),
+                        lastDate: DateTime.now().add(const Duration(days: 30)),
                       );
-                      if (time != null) {
-                        setState(() {
-                          expectedReturn = DateTime(
-                            date.year,
-                            date.month,
-                            date.day,
-                            time.hour,
-                            time.minute,
-                          );
-                        });
+                      if (date != null && ctx.mounted) {
+                        final time = await showTimePicker(
+                          context: ctx,
+                          initialTime: TimeOfDay.fromDateTime(
+                            expectedReturn ?? DateTime.now(),
+                          ),
+                        );
+                        if (time != null) {
+                          setState(() {
+                            expectedReturn = DateTime(
+                              date.year,
+                              date.month,
+                              date.day,
+                              time.hour,
+                              time.minute,
+                            );
+                          });
+                        }
                       }
-                    }
-                  },
-                ),
-                TextField(
-                  controller: notesCtrl,
-                  decoration: const InputDecoration(labelText: 'Notes (optional)'),
-                ),
-              ],
+                    },
+                  ),
+                  TextField(
+                    controller: notesCtrl,
+                    decoration: const InputDecoration(labelText: 'Notes (optional)'),
+                  ),
+                ],
+              ),
             ),
           ),
           actions: [
@@ -974,12 +1071,16 @@ class TrackedEquipmentDetailScreen extends ConsumerWidget {
               const SizedBox(height: 12),
               DropdownButtonFormField<CommunityMember>(
                 initialValue: target,
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Transfer To'),
                 items: eligible
                     .map(
                       (m) => DropdownMenuItem(
                         value: m,
-                        child: Text('${m.displayName} (@${m.username})'),
+                        child: Text(
+                          '${m.displayName} (@${m.username})',
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     )
                     .toList(),
@@ -1071,12 +1172,16 @@ class TrackedEquipmentDetailScreen extends ConsumerWidget {
             children: [
               DropdownButtonFormField<CommunityMember>(
                 initialValue: target,
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: 'New Custodian'),
                 items: eligible
                     .map(
                       (m) => DropdownMenuItem(
                         value: m,
-                        child: Text('${m.displayName} (@${m.username})'),
+                        child: Text(
+                          '${m.displayName} (@${m.username})',
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     )
                     .toList(),
@@ -1594,6 +1699,30 @@ class _InfoRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _MiniUsageStat extends StatelessWidget {
+  const _MiniUsageStat({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          value,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+        ),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
     );
   }
 }

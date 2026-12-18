@@ -322,33 +322,66 @@ class PlayGroupDetailsScreen extends ConsumerWidget {
                         Text(group.description),
                       ],
                       const SizedBox(height: 16),
-                      if (myMember == null && profile != null)
-                        FilledButton(
-                          onPressed: () async {
-                            try {
-                              await ref.read(sportsRepositoryProvider).joinPlayGroup(
-                                    communityId: communityId,
-                                    groupId: groupId,
-                                    userId: profile.userId,
-                                    displayName: profile.displayName,
-                                    username: profile.username,
-                                    photoUrl: profile.photoUrl,
-                                    approvalMode: group.approvalMode,
+                      if (myMember == null && profile != null) ...[
+                        if (group.approvalMode == 'inviteOnly')
+                          Text(
+                            'Invite-only group. Ask the organizer to add you.',
+                            style: TextStyle(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                              fontStyle: FontStyle.italic,
+                            ),
+                          )
+                        else
+                          FilledButton(
+                            onPressed: () async {
+                              try {
+                                await ref
+                                    .read(sportsRepositoryProvider)
+                                    .joinPlayGroup(
+                                      communityId: communityId,
+                                      groupId: groupId,
+                                      userId: profile.userId,
+                                      displayName: profile.displayName,
+                                      username: profile.username,
+                                      photoUrl: profile.photoUrl,
+                                      approvalMode: group.approvalMode,
+                                    );
+                                if (group.approvalMode == 'adminApproval' &&
+                                    group.organizerId.isNotEmpty &&
+                                    group.organizerId != profile.userId) {
+                                  try {
+                                    await ref
+                                        .read(notificationRepositoryProvider)
+                                        .saveNotification(
+                                          userId: group.organizerId,
+                                          title:
+                                              'Group Join Request: ${group.groupName}',
+                                          body:
+                                              '${profile.displayName} requested to join ${group.groupName}.',
+                                          type: 'group_join_request',
+                                          data: {
+                                            'route': '/groups/$groupId/members',
+                                          },
+                                        );
+                                  } catch (_) {}
+                                }
+                              } on AppException catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text(e.message)),
                                   );
-                            } on AppException catch (e) {
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text(e.message)),
-                                );
+                                }
                               }
-                            }
-                          },
-                          child: Text(
-                            group.approvalMode == 'openJoin'
-                                ? 'Join Group'
-                                : 'Request to Join Group',
+                            },
+                            child: Text(
+                              group.approvalMode == 'openJoin'
+                                  ? 'Join Group'
+                                  : 'Request to Join Group',
+                            ),
                           ),
-                        )
+                      ]
                       else if (myMember != null && !isOrganizer)
                         OutlinedButton(
                           onPressed: () => ref
@@ -489,17 +522,63 @@ class GroupMembersScreen extends ConsumerWidget {
                 ),
                 title: Text(m.displayName),
                 subtitle: Text('@${m.username} • ${m.role} • ${m.status}'),
-                trailing: (isOrganizer && m.status == 'pending')
-                    ? TextButton(
-                        onPressed: () => ref
-                            .read(sportsRepositoryProvider)
-                            .updateGroupMemberStatus(
-                              communityId: communityId,
-                              groupId: groupId,
-                              userId: m.userId,
-                              status: 'active',
-                            ),
-                        child: const Text('Approve'),
+                trailing: (canManageGroup && m.status == 'pending')
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextButton(
+                            onPressed: () async {
+                              await ref
+                                  .read(sportsRepositoryProvider)
+                                  .updateGroupMemberStatus(
+                                    communityId: communityId,
+                                    groupId: groupId,
+                                    userId: m.userId,
+                                    status: 'removed',
+                                  );
+                              try {
+                                await ref
+                                    .read(notificationRepositoryProvider)
+                                    .saveNotification(
+                                      userId: m.userId,
+                                      title:
+                                          'Group Request Declined: ${group?.groupName ?? "Play Group"}',
+                                      body:
+                                          'Your request to join ${group?.groupName ?? "the play group"} was declined.',
+                                      type: 'group_join_rejected',
+                                      data: {'route': '/groups/$groupId'},
+                                    );
+                              } catch (_) {}
+                            },
+                            child: const Text('Reject'),
+                          ),
+                          FilledButton(
+                            onPressed: () async {
+                              await ref
+                                  .read(sportsRepositoryProvider)
+                                  .updateGroupMemberStatus(
+                                    communityId: communityId,
+                                    groupId: groupId,
+                                    userId: m.userId,
+                                    status: 'active',
+                                  );
+                              try {
+                                await ref
+                                    .read(notificationRepositoryProvider)
+                                    .saveNotification(
+                                      userId: m.userId,
+                                      title:
+                                          'Approved: ${group?.groupName ?? "Play Group"}',
+                                      body:
+                                          'You are now an active member of ${group?.groupName ?? "the play group"}.',
+                                      type: 'group_join_approved',
+                                      data: {'route': '/groups/$groupId'},
+                                    );
+                              } catch (_) {}
+                            },
+                            child: const Text('Approve'),
+                          ),
+                        ],
                       )
                     : null,
               );

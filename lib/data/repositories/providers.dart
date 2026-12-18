@@ -14,6 +14,7 @@ import 'package:societyplay/data/repositories/pooling_equipment_repository.dart'
 import 'package:societyplay/data/repositories/society_repository.dart';
 import 'package:societyplay/data/repositories/sports_repository.dart';
 import 'package:societyplay/data/repositories/user_repository.dart';
+import 'package:societyplay/data/services/equipment_analytics_engine.dart';
 import 'package:societyplay/data/services/messaging_service.dart';
 
 // Services
@@ -349,4 +350,68 @@ final equipmentShiftHandoversProvider =
   return ref
       .watch(equipmentCirculationRepositoryProvider)
       .watchShiftHandovers(id);
+});
+
+final gearTrackAnalyticsProvider = Provider.autoDispose
+    .family<AsyncValue<EquipmentAnalyticsReport>, AnalyticsPeriod>(
+        (ref, period) {
+  final trackedAsync = ref.watch(trackedEquipmentItemsProvider);
+  final circTxAsync = ref.watch(circulationTransactionsProvider);
+  final sessionsAsync = ref.watch(equipmentSessionsProvider);
+  final membersAsync = ref.watch(communityMembersProvider);
+
+  for (final s in <AsyncValue<dynamic>>[trackedAsync, circTxAsync]) {
+    if (s.isLoading && !s.hasValue) {
+      return const AsyncValue.loading();
+    }
+    if (s.hasError && !s.hasValue) {
+      return AsyncValue.error(s.error!, s.stackTrace ?? StackTrace.current);
+    }
+  }
+
+  final memberNames = <String, String>{
+    for (final m in membersAsync.valueOrNull ?? const [])
+      if (m.displayName.trim().isNotEmpty) m.userId: m.displayName.trim(),
+  };
+
+  return AsyncValue.data(
+    EquipmentAnalyticsEngine.buildGearTrackReport(
+      trackedItems: trackedAsync.valueOrNull ?? const [],
+      circulationTxs: circTxAsync.valueOrNull ?? const [],
+      sessions: sessionsAsync.valueOrNull ?? const [],
+      memberNames: memberNames,
+      period: period,
+    ),
+  );
+});
+
+final gearHubAnalyticsProvider = Provider.autoDispose
+    .family<AsyncValue<GearHubAnalyticsReport>, AnalyticsPeriod>(
+        (ref, period) {
+  final gearHubAsync = ref.watch(equipmentListProvider);
+  final gearHubTxAsync = ref.watch(communityEquipmentTransactionsProvider);
+  final membersAsync = ref.watch(communityMembersProvider);
+
+  for (final s in <AsyncValue<dynamic>>[gearHubAsync, gearHubTxAsync]) {
+    if (s.isLoading && !s.hasValue) {
+      return const AsyncValue.loading();
+    }
+    if (s.hasError && !s.hasValue) {
+      return AsyncValue.error(s.error!, s.stackTrace ?? StackTrace.current);
+    }
+  }
+
+  final memberNames = <String, String>{
+    for (final m in membersAsync.valueOrNull ?? const [])
+      if (m.displayName.trim().isNotEmpty) m.userId: m.displayName.trim(),
+  };
+
+  return AsyncValue.data(
+    EquipmentAnalyticsEngine.buildGearHubReport(
+      gearHubItems: gearHubAsync.valueOrNull ?? const [],
+      gearHubTxs: gearHubTxAsync.valueOrNull ?? const [],
+      memberNames: memberNames,
+      period: period,
+    ),
+  );
 });

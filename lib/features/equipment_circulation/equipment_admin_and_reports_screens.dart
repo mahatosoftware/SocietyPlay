@@ -1484,6 +1484,11 @@ class EquipmentReportsScreen extends ConsumerWidget {
         title: const Text('Inventory Reports'),
         actions: [
           IconButton(
+            tooltip: 'GearTrack Analytics',
+            icon: const Icon(Icons.analytics_outlined),
+            onPressed: () => context.push('/circulation/analytics'),
+          ),
+          IconButton(
             tooltip: 'Copy CSV',
             icon: const Icon(Icons.copy_all_outlined),
             onPressed: () {

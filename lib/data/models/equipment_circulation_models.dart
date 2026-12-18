@@ -422,6 +422,7 @@ class CirculationTransaction {
     this.initiatedBy = '',
     this.acceptedBy,
     this.performedBy = '',
+    this.performedByName = '',
     this.status = 'COMPLETED',
     this.condition,
     this.reason,
@@ -447,6 +448,7 @@ class CirculationTransaction {
   final String initiatedBy;
   final String? acceptedBy;
   final String performedBy;
+  final String performedByName;
   final String status;
   final String? condition;
   final String? reason;
@@ -479,6 +481,7 @@ class CirculationTransaction {
       initiatedBy: data['initiatedBy'] as String? ?? '',
       acceptedBy: data['acceptedBy'] as String?,
       performedBy: data['performedBy'] as String? ?? '',
+      performedByName: data['performedByName'] as String? ?? '',
       status: data['status'] as String? ?? 'COMPLETED',
       condition: data['condition'] as String?,
       reason: data['reason'] as String?,

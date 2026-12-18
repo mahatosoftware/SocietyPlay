@@ -10,6 +10,7 @@ import 'package:societyplay/core/utils/validators.dart';
 import 'package:societyplay/core/widgets/app_widgets.dart';
 import 'package:societyplay/data/models/pooling_equipment_models.dart';
 import 'package:societyplay/data/repositories/providers.dart';
+import 'package:societyplay/data/services/equipment_analytics_engine.dart';
 import 'package:societyplay/data/services/equipment_availability_engine.dart';
 
 String _formatLocalDateTime(DateTime dt) =>
@@ -279,6 +280,8 @@ class EquipmentDetailsScreen extends ConsumerWidget {
     final key = (communityId: communityId, itemId: equipmentId);
     final itemAsync = ref.watch(equipmentByIdProvider(key));
     final txAsync = ref.watch(equipmentTransactionsProvider(key));
+    final members =
+        ref.watch(communityMembersProvider).valueOrNull ?? const [];
 
     return Scaffold(
       appBar: AppBar(title: const Text('Equipment Details')),
@@ -301,6 +304,10 @@ class EquipmentDetailsScreen extends ConsumerWidget {
             equipment: item,
             transactions: txs,
           );
+          final addedByName = members
+              .where((m) => m.userId == item.createdBy)
+              .map((m) => m.displayName.trim())
+              .firstWhere((n) => n.isNotEmpty, orElse: () => '');
 
           return ListView(
             padding: const EdgeInsets.all(16),
@@ -322,6 +329,13 @@ class EquipmentDetailsScreen extends ConsumerWidget {
                         'Status: ${item.status.toUpperCase()} • Collection grace: ${item.collectionGraceMinutes} min',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
+                      if (addedByName.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Added to inventory by: $addedByName',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
                       if (item.description.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         Text(item.description),
@@ -477,6 +491,8 @@ class _ReserveEquipmentScreenState
     final key = (communityId: communityId, itemId: widget.equipmentId);
     final itemAsync = ref.watch(equipmentByIdProvider(key));
     final txAsync = ref.watch(equipmentTransactionsProvider(key));
+    final members =
+        ref.watch(communityMembersProvider).valueOrNull ?? const [];
 
     return Scaffold(
       appBar: AppBar(title: const Text('Reserve Equipment')),
@@ -655,6 +671,8 @@ class _BorrowEquipmentScreenState extends ConsumerState<BorrowEquipmentScreen> {
     final key = (communityId: communityId, itemId: widget.equipmentId);
     final itemAsync = ref.watch(equipmentByIdProvider(key));
     final txAsync = ref.watch(equipmentTransactionsProvider(key));
+    final members =
+        ref.watch(communityMembersProvider).valueOrNull ?? const [];
 
     return Scaffold(
       appBar: AppBar(title: const Text('Borrow Now')),
@@ -776,6 +794,12 @@ class MyEquipmentScreen extends ConsumerWidget {
         ref.watch(equipmentListProvider).valueOrNull ?? const <EquipmentItem>[];
     final equipNames = {for (final e in equipItems) e.equipmentId: e.name};
     final txAsync = ref.watch(communityEquipmentTransactionsProvider);
+    final myStat = ref
+        .watch(gearHubAnalyticsProvider(AnalyticsPeriod.allTime))
+        .valueOrNull
+        ?.residents
+        .where((r) => r.userId == uid)
+        .firstOrNull;
 
     return DefaultTabController(
       length: 4,
@@ -816,39 +840,70 @@ class MyEquipmentScreen extends ConsumerWidget {
                 .toList();
             final returnHistory = mine.where((t) => t.isReturned).toList();
 
-            return TabBarView(
+            return Column(
               children: [
-                _TransactionListTab(
-                  transactions: upcoming,
-                  emptyTitle: 'No Upcoming Reservations',
-                  equipNames: equipNames,
-                  communityId: communityId,
-                  currentUid: uid,
-                  isStaff: RolePermissions.canManageEquipment(role),
-                ),
-                _TransactionListTab(
-                  transactions: borrowed,
-                  emptyTitle: 'No Borrowed Equipment',
-                  equipNames: equipNames,
-                  communityId: communityId,
-                  currentUid: uid,
-                  isStaff: RolePermissions.canManageEquipment(role),
-                ),
-                _TransactionListTab(
-                  transactions: reservationHistory,
-                  emptyTitle: 'No Reservation History',
-                  equipNames: equipNames,
-                  communityId: communityId,
-                  currentUid: uid,
-                  isStaff: RolePermissions.canManageEquipment(role),
-                ),
-                _TransactionListTab(
-                  transactions: returnHistory,
-                  emptyTitle: 'No Return History',
-                  equipNames: equipNames,
-                  communityId: communityId,
-                  currentUid: uid,
-                  isStaff: RolePermissions.canManageEquipment(role),
+                if (myStat != null && myStat.totalBorrowings > 0)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: SoftCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.insights_rounded, size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'My Usage: ${myStat.totalBorrowings} borrows • ${myStat.custodyHours.toStringAsFixed(1)}h • Top: ${myStat.favoriteCategory}',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                Expanded(
+                  child: TabBarView(
+                    children: [
+                      _TransactionListTab(
+                        transactions: upcoming,
+                        emptyTitle: 'No Upcoming Reservations',
+                        equipNames: equipNames,
+                        communityId: communityId,
+                        currentUid: uid,
+                        isStaff: RolePermissions.canManageEquipment(role),
+                      ),
+                      _TransactionListTab(
+                        transactions: borrowed,
+                        emptyTitle: 'No Borrowed Equipment',
+                        equipNames: equipNames,
+                        communityId: communityId,
+                        currentUid: uid,
+                        isStaff: RolePermissions.canManageEquipment(role),
+                      ),
+                      _TransactionListTab(
+                        transactions: reservationHistory,
+                        emptyTitle: 'No Reservation History',
+                        equipNames: equipNames,
+                        communityId: communityId,
+                        currentUid: uid,
+                        isStaff: RolePermissions.canManageEquipment(role),
+                      ),
+                      _TransactionListTab(
+                        transactions: returnHistory,
+                        emptyTitle: 'No Return History',
+                        equipNames: equipNames,
+                        communityId: communityId,
+                        currentUid: uid,
+                        isStaff: RolePermissions.canManageEquipment(role),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             );
@@ -892,6 +947,11 @@ class EquipmentAdminScreen extends ConsumerWidget {
         appBar: AppBar(
           title: const Text('GearHub Admin'),
           actions: [
+            IconButton(
+              tooltip: 'Usage Analytics',
+              icon: const Icon(Icons.analytics_outlined),
+              onPressed: () => context.push('/equipment/analytics'),
+            ),
             IconButton(
               tooltip: 'Migrate Legacy Data',
               icon: const Icon(Icons.sync_outlined),

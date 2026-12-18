@@ -8,6 +8,7 @@ import 'package:societyplay/features/authentication/splash_screen.dart';
 import 'package:societyplay/features/authentication/welcome_screen.dart';
 import 'package:societyplay/features/equipment/equipment_screens.dart';
 import 'package:societyplay/features/equipment_circulation/equipment_admin_and_reports_screens.dart';
+import 'package:societyplay/features/equipment_circulation/equipment_analytics_screen.dart';
 import 'package:societyplay/features/equipment_circulation/equipment_circulation_dashboard_screen.dart';
 import 'package:societyplay/features/equipment_circulation/equipment_qr_scanner_screen.dart';
 import 'package:societyplay/features/equipment_circulation/tracked_equipment_detail_screen.dart';
@@ -299,6 +300,9 @@ final routerProvider = Provider<GoRouter>((ref) {
           path: '/equipment/admin',
           builder: (_, _) => _navSafe(const EquipmentAdminScreen())),
       GoRoute(
+          path: '/equipment/analytics',
+          builder: (_, _) => _navSafe(const GearHubAnalyticsScreen())),
+      GoRoute(
         path: '/equipment/:equipId',
         builder: (_, state) => _navSafe(
           EquipmentDetailsScreen(
@@ -354,6 +358,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/circulation/reports',
         builder: (_, _) => _navSafe(const EquipmentReportsScreen()),
+      ),
+      GoRoute(
+        path: '/circulation/analytics',
+        builder: (_, _) => _navSafe(const GearTrackAnalyticsScreen()),
       ),
       GoRoute(
         path: '/circulation/qr-labels',
